@@ -6,7 +6,8 @@ const crypto = require('crypto');
 const path = require('path');
 const {
   S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand,
-  DeleteObjectCommand, ListObjectsV2Command
+  DeleteObjectCommand, ListObjectsV2Command, CreateMultipartUploadCommand, UploadPartCommand,
+  CompleteMultipartUploadCommand, AbortMultipartUploadCommand, ListPartsCommand
 } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 
@@ -19,7 +20,10 @@ const SITE_NAME = env.SITE_NAME || 'FriendTube';
 const ADMINS = (env.ADMIN_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 const SESSION_SECRET = env.SESSION_SECRET || '';
 const LIMIT_BYTES = Math.floor(Number(env.STORAGE_LIMIT_GB || 9.5) * 1024 ** 3);
-const MAX_UPLOAD = Math.floor(Number(env.MAX_UPLOAD_MB || 1000) * 1024 ** 2);
+const MAX_UPLOAD = Math.floor(Number(env.MAX_UPLOAD_MB || 4096) * 1024 ** 2);
+const MIB = 1024 ** 2;
+// 分割アップロードの1かたまりの大きさ（R2は最後以外すべて同じ大きさ・5MiB以上・10000個まで）
+const partSizeFor = size => Math.max(16 * MIB, Math.ceil(size / 9000 / MIB) * MIB);
 const URL_TTL = 6 * 3600; // 再生用URLの有効期限（秒）
 const BUCKET = env.R2_BUCKET;
 const DEV_LOGIN = env.DEV_LOGIN === '1' && !SECURE; // テスト専用。httpsの本番では絶対に有効にならない
@@ -83,10 +87,34 @@ if (!LOCAL) {
       return out;
     },
     signGet: (key, type) => getSignedUrl(s3, new GetObjectCommand({ Bucket: BUCKET, Key: key, ResponseContentType: type }), { expiresIn: URL_TTL }),
-    signPut: (key, type) => getSignedUrl(s3, new PutObjectCommand({ Bucket: BUCKET, Key: key, ContentType: type }), { expiresIn: 3600 })
+    signPut: (key, type) => getSignedUrl(s3, new PutObjectCommand({ Bucket: BUCKET, Key: key, ContentType: type }), { expiresIn: 3600 }),
+    async startMultipart(key, type) {
+      const r = await s3.send(new CreateMultipartUploadCommand({ Bucket: BUCKET, Key: key, ContentType: type }));
+      return r.UploadId;
+    },
+    signPart: (key, uploadId, n) => getSignedUrl(s3, new UploadPartCommand({ Bucket: BUCKET, Key: key, UploadId: uploadId, PartNumber: n }), { expiresIn: 3 * 3600 }),
+    async completeMultipart(key, uploadId, count, size) {
+      const parts = []; let marker;
+      do {
+        const r = await s3.send(new ListPartsCommand({ Bucket: BUCKET, Key: key, UploadId: uploadId, PartNumberMarker: marker }));
+        (r.Parts || []).forEach(p => parts.push(p));
+        marker = r.IsTruncated ? r.NextPartNumberMarker : undefined;
+      } while (marker);
+      parts.sort((a, b) => a.PartNumber - b.PartNumber);
+      const total = parts.reduce((a, p) => a + (p.Size || 0), 0);
+      if (parts.length !== count || parts.some((p, i) => p.PartNumber !== i + 1) || total !== size) return false;
+      await s3.send(new CompleteMultipartUploadCommand({
+        Bucket: BUCKET, Key: key, UploadId: uploadId,
+        MultipartUpload: { Parts: parts.map(p => ({ PartNumber: p.PartNumber, ETag: p.ETag })) }
+      }));
+      return true;
+    },
+    abortMultipart: (key, uploadId) => s3.send(new AbortMultipartUploadCommand({ Bucket: BUCKET, Key: key, UploadId: uploadId })).catch(() => {}),
+    diskFree: async () => Infinity
   };
 } else {
   const ROOT = path.resolve(env.DATA_DIR || path.join(__dirname, 'data'));
+  const localUploads = new Map(); // uploadId -> { key, done:Set<partNo> }
   const file = key => {
     const f = path.resolve(ROOT, key);
     if (!f.startsWith(ROOT + path.sep)) throw new Error('bad key');
@@ -123,6 +151,29 @@ if (!LOCAL) {
     },
     signGet: async (key, type) => link('GET', key, type, URL_TTL),
     signPut: async (key, type) => link('PUT', key, type, 3600),
+    async startMultipart(key, type, size) {
+      const id = crypto.randomBytes(9).toString('base64url');
+      await fsp.mkdir(path.dirname(file(key)), { recursive: true });
+      const fh = await fsp.open(file(key) + '.tmp', 'w'); await fh.truncate(size); await fh.close();
+      localUploads.set(id, { key, done: new Set() });
+      return id;
+    },
+    // t に「何番目・どこから・何バイト」を入れて署名する
+    signPart: async (key, uploadId, n, start, len) => link('PUT', key, `part:${uploadId}:${n}:${start}:${len}`, 3 * 3600),
+    async completeMultipart(key, uploadId, count, size) {
+      const u = localUploads.get(uploadId);
+      if (!u || u.key !== key || u.done.size !== count) return false;
+      const st = await fsp.stat(file(key) + '.tmp').catch(() => null);
+      if (!st || st.size !== size) return false;
+      await fsp.rename(file(key) + '.tmp', file(key));
+      localUploads.delete(uploadId);
+      return true;
+    },
+    async abortMultipart(key, uploadId) { localUploads.delete(uploadId); await fsp.rm(file(key) + '.tmp', { force: true }); },
+    async diskFree() {
+      try { await fsp.mkdir(ROOT, { recursive: true }); const s = await fsp.statfs(ROOT); return s.bavail * s.bsize; }
+      catch (e) { return Infinity; }
+    },
     // /files/* の読み書きを受け付ける（署名つきURLだけ通す）
     mount(app) {
       const check = (req, m) => {
@@ -135,6 +186,24 @@ if (!LOCAL) {
       app.put('/files/*', async (req, res) => {
         const c = check(req, 'PUT');
         if (!c) return res.status(403).end();
+        if (c.type.startsWith('part:')) {
+          const [, uploadId, n, start, len] = c.type.split(':');
+          const u = localUploads.get(uploadId);
+          if (!u || u.key !== c.key) return res.status(404).end();
+          const want = Number(len);
+          const out = fs.createWriteStream(c.path + '.tmp', { flags: 'r+', start: Number(start) });
+          let got = 0, bad = false;
+          req.on('data', ch => { got += ch.length; if (got > want && !bad) { bad = true; req.unpipe(out); out.destroy(); res.status(413).end(); req.resume(); } });
+          req.on('aborted', () => { bad = true; out.destroy(); });
+          req.pipe(out);
+          out.on('finish', () => {
+            if (bad) return;
+            if (got !== want) return res.status(400).end();
+            u.done.add(Number(n)); res.status(200).end();
+          });
+          out.on('error', () => { if (!res.headersSent) res.status(500).end(); });
+          return;
+        }
         if ((req.get('content-type') || '') !== c.type) return res.status(400).end();
         const max = c.key.endsWith('thumb.jpg') ? 2 * 1024 ** 2 : MAX_UPLOAD;
         await fsp.mkdir(path.dirname(c.path), { recursive: true });
@@ -157,11 +226,17 @@ if (!LOCAL) {
 }
 const { getJSON, putJSON, del, head } = store;
 const signGet = (k, t) => store.signGet(k, t), signPut = (k, t) => store.signPut(k, t);
+const DISK_MARGIN = 512 * MIB;
+// 実際に使える容量：設定した上限と、サーバーの空きディスクの小さいほう
+async function capacity(used) {
+  const free = await store.diskFree();
+  return Math.min(LIMIT_BYTES, used + Math.max(0, free - DISK_MARGIN));
+}
 
 /* ---------- 状態（メモリ上のキャッシュ。正本はR2） ---------- */
 const videos = new Map();      // id -> meta
 let members = new Set();       // 許可メール
-const pending = new Map();     // id -> { email, size, type, expires }
+const pending = new Map();     // id -> { email, size, type, uploadId, partSize, parts, expires }
 let usage = { bytes: 0, at: 0 };
 
 async function loadState() {
@@ -192,7 +267,10 @@ async function refreshUsage(force) {
   return bytes;
 }
 const reserved = () => [...pending.values()].reduce((a, p) => a + p.size, 0);
-setInterval(() => { const now = Date.now(); for (const [id, p] of pending) if (p.expires < now) pending.delete(id); }, 60e3).unref();
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, p] of pending) if (p.expires < now) { pending.delete(id); store.abortMultipart(K.video(id), p.uploadId); }
+}, 60e3).unref();
 
 const isAdmin = email => ADMINS.includes(email);
 const isMember = email => isAdmin(email) || members.has(email);
@@ -372,7 +450,8 @@ async function pub(v, req, withVideo) {
 
 api.get('/me', wrap(async (req, res) => {
   const used = await refreshUsage();
-  res.json({ user: req.user, admin: req.admin, site: SITE_NAME, preview: LOCAL, usage: { used, limit: LIMIT_BYTES }, maxUpload: MAX_UPLOAD });
+  const limit = await capacity(used);
+  res.json({ user: req.user, admin: req.admin, site: SITE_NAME, preview: LOCAL, usage: { used, limit }, maxUpload: MAX_UPLOAD });
 }));
 
 api.get('/videos', wrap(async (req, res) => {
@@ -387,33 +466,59 @@ api.get('/videos/:id', wrap(async (req, res) => {
   res.json({ video: { ...(await pub(v, req, true)), canEdit: canEdit(req, v) } });
 }));
 
+const gb = b => b >= 1024 ** 3 ? (b / 1024 ** 3).toFixed(1) + 'GB' : Math.round(b / MIB) + 'MB';
+
 api.post('/uploads', wrap(async (req, res) => {
   const size = Number(req.body.size), type = String(req.body.type || '');
   if (!/^video\/[\w.+-]+$/.test(type)) return res.status(400).json({ error: '動画ファイルを選んでね' });
-  if (!(size > 0)) return res.status(400).json({ error: 'ファイルが空っぽ' });
-  if (size > MAX_UPLOAD) return res.status(413).json({ error: `1本あたり${Math.round(MAX_UPLOAD / 1024 ** 2)}MBまでだよ` });
-  const used = await refreshUsage(true);
-  if (used + reserved() + size > LIMIT_BYTES) return res.status(507).json({ error: '保存容量がいっぱい。古い動画を消してから試してね' });
+  if (!(size > 0) || !Number.isSafeInteger(size)) return res.status(400).json({ error: 'ファイルが空っぽ' });
+  if (size > MAX_UPLOAD) return res.status(413).json({ error: `1本あたり${gb(MAX_UPLOAD)}までだよ` });
+  const used = await refreshUsage(true), cap = await capacity(used);
+  if (used + reserved() + size > cap) return res.status(507).json({ error: `保存容量が足りない（残り${gb(Math.max(0, cap - used - reserved()))}）。古い動画を消してから試してね` });
   const id = crypto.randomBytes(8).toString('base64url').slice(0, 11);
-  pending.set(id, { email: req.user.email, size, type, expires: Date.now() + 3600e3 });
-  res.json({ id, videoUrl: await signPut(K.video(id), type), thumbUrl: await signPut(K.thumb(id), 'image/jpeg') });
+  const partSize = partSizeFor(size), parts = Math.ceil(size / partSize);
+  const uploadId = await store.startMultipart(K.video(id), type, size);
+  pending.set(id, { email: req.user.email, size, type, uploadId, partSize, parts, expires: Date.now() + 6 * 3600e3 });
+  res.json({ id, partSize, parts, thumbUrl: await signPut(K.thumb(id), 'image/jpeg') });
+}));
+
+// 分割した各かたまりの送り先URLをまとめて渡す
+api.post('/uploads/:id/parts', wrap(async (req, res) => {
+  const id = req.params.id, p = pending.get(id);
+  if (!p || p.email !== req.user.email) return res.status(404).json({ error: 'アップロードの期限が切れた。もう一回やってね' });
+  const nums = [...new Set((Array.isArray(req.body.numbers) ? req.body.numbers : []).map(Number))]
+    .filter(n => Number.isInteger(n) && n >= 1 && n <= p.parts).slice(0, 50);
+  p.expires = Math.max(p.expires, Date.now() + 6 * 3600e3);
+  const urls = {};
+  for (const n of nums) {
+    const start = (n - 1) * p.partSize, len = Math.min(p.partSize, p.size - start);
+    urls[n] = await store.signPart(K.video(id), p.uploadId, n, start, len);
+  }
+  res.json({ urls });
+}));
+
+api.post('/uploads/:id/abort', wrap(async (req, res) => {
+  const id = req.params.id, p = pending.get(id);
+  if (p && p.email === req.user.email) { pending.delete(id); await store.abortMultipart(K.video(id), p.uploadId); await del(K.thumb(id)); }
+  res.json({ ok: true });
 }));
 
 api.post('/uploads/:id/complete', wrap(async (req, res) => {
   const id = req.params.id, p = pending.get(id);
   if (!p || p.email !== req.user.email) return res.status(404).json({ error: 'アップロードの期限が切れた。もう一回やってね' });
+  const fail = async msg => { pending.delete(id); await store.abortMultipart(K.video(id), p.uploadId); await del(K.video(id)); await del(K.thumb(id)); res.status(400).json({ error: msg }); };
+  const okParts = await store.completeMultipart(K.video(id), p.uploadId, p.parts, p.size).catch(e => { console.error(e); return false; });
+  if (!okParts) return fail('動画の一部が届いてないみたい。もう一回やってね');
   const h = await head(K.video(id));
-  const fail = async msg => { pending.delete(id); await del(K.video(id)); await del(K.thumb(id)); res.status(400).json({ error: msg }); };
-  if (!h) return fail('動画のアップロードが終わってないみたい');
-  if (h.size > MAX_UPLOAD || h.size > p.size + 1024 * 1024) return fail('ファイルサイズがおかしい');
+  if (!h || h.size !== p.size) return fail('ファイルサイズがおかしい');
   const th = await head(K.thumb(id));
-  if (th && th.size > 2 * 1024 ** 2) await del(K.thumb(id));
+  if (th && th.size > 2 * MIB) await del(K.thumb(id));
   const v = {
     id, title: text(req.body.title, 100) || '無題', desc: text(req.body.desc, 5000),
     by: { email: req.user.email, name: req.user.name, picture: req.user.picture },
     createdAt: new Date().toISOString(), size: h.size, type: p.type,
     duration: Math.max(0, Math.round(Number(req.body.duration) || 0)),
-    hasThumb: !!th && th.size <= 2 * 1024 ** 2, views: 0, store: LOCAL ? 'local' : 'r2'
+    hasThumb: !!th && th.size <= 2 * MIB, views: 0, store: LOCAL ? 'local' : 'r2'
   };
   await putJSON(K.meta(id), v);
   videos.set(id, v); pending.delete(id); usage.at = 0;

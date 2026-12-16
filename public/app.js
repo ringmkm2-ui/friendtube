@@ -142,7 +142,7 @@ function uploadPage() {
   return header() + `<main class="form pad"><h1>動画を投稿</h1>${usageBar()}
     <div id="pick" style="margin-top:16px"><div class="drop" id="drop" tabindex="0" role="button" aria-label="動画ファイルを選ぶ">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
-      <div style="font-weight:600;margin-top:8px">動画ファイルを選ぶ</div><p>ここにドラッグ＆ドロップでもOK<br><span style="white-space:nowrap">1本 ${size(me.maxUpload)} まで</span></p></div>
+      <div style="font-weight:600;margin-top:8px">動画ファイルを選ぶ</div><p>ここにドラッグ＆ドロップでもOK<br><span style="white-space:nowrap">1本 ${size(Math.min(me.maxUpload, Math.max(0, me.usage.limit - me.usage.used)))} まで</span></p></div>
       <input type="file" id="file" accept="video/*" hidden></div>
     <form id="upForm" hidden><div class="up">
       <div><video id="pv" controls playsinline muted></video>
@@ -150,7 +150,7 @@ function uploadPage() {
       <div><label for="uT">タイトル</label><input class="in" id="uT" maxlength="100" required>
         <label for="uD">説明（なくてもOK）</label><textarea id="uD" maxlength="5000"></textarea>
         <p class="err" id="uErr"></p>
-        <div class="prog" id="prog" hidden><div class="usage" id="pTxt">アップロード中…</div><div class="bar"><i id="pBar" style="width:0%"></i></div></div>
+        <div class="prog" id="prog" hidden><div class="usage" id="pTxt">アップロード中…</div><div class="bar"><i id="pBar" style="width:0%"></i></div><p class="hint" id="pHint">終わるまでこの画面を開いたままにしてね。通信が切れても自動でやり直すよ</p></div>
         <div class="acts"><button type="button" class="btn" id="uNo">やめる</button><button class="btn main" id="uGo">投稿する</button></div></div>
     </div></form></main>`;
 }
@@ -174,7 +174,7 @@ function choose(file) {
   const type = file.type && file.type.startsWith('video/') ? file.type : EXT[ext];
   if (!type) return toast('動画ファイルを選んでね');
   if (file.size > me.maxUpload) return toast(`大きすぎる（1本 ${size(me.maxUpload)} まで）`);
-  if (file.size > me.usage.limit - me.usage.used) return toast('保存容量が足りない。古い動画を消してね');
+  if (file.size > me.usage.limit - me.usage.used) return toast(`保存容量が足りない（残り ${size(Math.max(0, me.usage.limit - me.usage.used))}）。古い動画を消してね`);
   cleanup();
   up = { file, type, url: URL.createObjectURL(file), duration: 0, thumbBlob: null };
   $('#pick').hidden = true; $('#upForm').hidden = false;
@@ -197,22 +197,69 @@ function grab() {
 function put(url, body, type, onProg) {
   return new Promise((ok, ng) => {
     const x = new XMLHttpRequest();
-    x.open('PUT', url); x.setRequestHeader('Content-Type', type);
-    if (onProg) x.upload.onprogress = e => e.lengthComputable && onProg(e.loaded / e.total);
-    x.onload = () => x.status >= 200 && x.status < 300 ? ok() : ng(new Error('保存先への送信に失敗した（' + x.status + '）'));
-    x.onerror = () => ng(new Error('通信が切れた。もう一回試してね'));
+    x.open('PUT', url);
+    if (type) x.setRequestHeader('Content-Type', type);
+    if (onProg) x.upload.onprogress = e => e.lengthComputable && onProg(e.loaded);
+    x.onload = () => x.status >= 200 && x.status < 300 ? ok() : ng(Object.assign(new Error('保存先への送信に失敗した（' + x.status + '）'), { status: x.status }));
+    x.onerror = () => ng(new Error('通信が切れた'));
+    x.ontimeout = () => ng(new Error('時間切れ'));
+    x.timeout = 10 * 60e3;
     x.send(body);
   });
 }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const fmtTime = s => s >= 3600 ? `${Math.floor(s / 3600)}時間${Math.round(s % 3600 / 60)}分` : s >= 60 ? `${Math.round(s / 60)}分` : `${Math.max(1, Math.round(s))}秒`;
+
+// 大きい動画を小さく分けて、3本ずつ並行で送る。失敗したかたまりだけ自動でやり直す
+async function sendParts(t, file, onProg) {
+  const loaded = new Array(t.parts + 1).fill(0), urls = {};
+  const report = () => onProg(loaded.reduce((a, b) => a + b, 0));
+  let next = 1;
+  async function urlFor(n) {
+    if (!urls[n]) {
+      const nums = []; for (let i = n; i <= Math.min(t.parts, n + 19); i++) if (!urls[i]) nums.push(i);
+      Object.assign(urls, (await api(`/uploads/${t.id}/parts`, { method: 'POST', body: { numbers: nums } })).urls);
+    }
+    return urls[n];
+  }
+  async function worker() {
+    while (next <= t.parts) {
+      const n = next++, start = (n - 1) * t.partSize, blob = file.slice(start, Math.min(file.size, start + t.partSize));
+      for (let tries = 0; ; tries++) {
+        try {
+          await put(await urlFor(n), blob, '', b => { loaded[n] = b; report(); });
+          loaded[n] = blob.size; report();
+          if (tries) $('#pHint').textContent = '終わるまでこの画面を開いたままにしてね。通信が切れても自動でやり直すよ';
+          break;
+        } catch (e) {
+          loaded[n] = 0; report();
+          if (e.status === 403) delete urls[n]; // URLの期限切れ→取り直す
+          if (tries >= 7) throw new Error('通信が何度も切れた。電波のいいところでもう一回試してね');
+          $('#pHint').textContent = '通信が不安定…自動でやり直してる';
+          await sleep(Math.min(30e3, 1500 * 2 ** tries));
+        }
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+}
+
 async function send() {
   if (!up) return;
   const btn = $('#uGo'); btn.disabled = true; $('#uNo').disabled = true; $('#uErr').textContent = '';
   $('#prog').hidden = false;
   const leave = e => { e.preventDefault(); e.returnValue = ''; };
   addEventListener('beforeunload', leave);
+  let lock = null, t = null;
+  try { lock = await navigator.wakeLock?.request('screen'); } catch (e) {}
   try {
-    const t = await api('/uploads', { method: 'POST', body: { size: up.file.size, type: up.type } });
-    await put(t.videoUrl, up.file, up.type, p => { $('#pBar').style.width = (p * 100).toFixed(1) + '%'; $('#pTxt').textContent = `アップロード中… ${Math.floor(p * 100)}%`; });
+    t = await api('/uploads', { method: 'POST', body: { size: up.file.size, type: up.type } });
+    const total = up.file.size, t0 = Date.now();
+    await sendParts(t, up.file, done => {
+      const p = done / total, sec = (Date.now() - t0) / 1000, rate = done / Math.max(sec, 0.1);
+      $('#pBar').style.width = (p * 100).toFixed(1) + '%';
+      $('#pTxt').textContent = `アップロード中… ${Math.floor(p * 100)}%（${size(done)} / ${size(total)}）` + (sec > 3 && rate > 0 && p < 1 ? ` ・ あと約${fmtTime((total - done) / rate)}` : '');
+    });
     $('#pTxt').textContent = '仕上げ中…';
     if (up.thumbBlob) await put(t.thumbUrl, up.thumbBlob, 'image/jpeg').catch(() => {});
     const r = await api(`/uploads/${t.id}/complete`, { method: 'POST', body: { title: $('#uT').value, desc: $('#uD').value, duration: up.duration } });
@@ -221,7 +268,10 @@ async function send() {
     go('/watch/' + r.video.id); toast('投稿した！');
   } catch (e) {
     removeEventListener('beforeunload', leave);
+    if (t) api(`/uploads/${t.id}/abort`, { method: 'POST', body: {} }).catch(() => {});
     $('#uErr').textContent = e.message; btn.disabled = false; $('#uNo').disabled = false; $('#prog').hidden = true;
+  } finally {
+    try { await lock?.release(); } catch (e) {}
   }
 }
 

@@ -30,6 +30,6 @@ services:
       - key: STORAGE_LIMIT_GB
         value: "9.5"
       - key: MAX_UPLOAD_MB
-        value: "1000"
+        value: "4096"
       - key: SITE_NAME
         value: FriendTube
