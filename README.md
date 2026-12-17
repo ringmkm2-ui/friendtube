@@ -14,6 +14,23 @@
 - メンバー管理（管理者だけ）。外した人はすぐ入れなくなる
 - 保存容量の表示と上限。上限に達すると投稿できなくなるので、勝手に料金が発生しない
 
+## 家サーバーモード（Tailscale）
+
+家のPCのディスクに動画を保存して、Tailscale でつながった友達だけが見られる形。容量の上限はディスクの空きだけ。
+
+- ログイン画面なし。Tailscale のアカウントで誰かを自動で判断する（Tailscale Serve が付ける本人情報を使う）
+- サーバーは `127.0.0.1` でだけ待ち受けるので、Tailscale Serve を通らないアクセスは届かない
+- 署名用の秘密鍵は初回に `DATA_DIR/.secret` へ自動で作られる
+
+```
+AUTH=tailscale DATA_DIR=/home/ring/friendtube-data ADMIN_EMAILS=<自分のTailscaleログイン名> STORAGE_LIMIT_GB=500 npm start
+tailscale serve --bg 3000
+```
+
+`ADMIN_EMAILS` は Tailscale 管理画面のユーザー一覧に出るログイン名（例 `xxx@github`）。管理者は全員の動画を編集・削除できる。友達は Tailscale の「デバイス共有」でこのPCを共有された人だけが入れる。
+
+PCが寝ている時に起こすための起動ページは `wake/` フォルダ（スマホで動かす）。
+
 ## プレビューモード
 
 `R2_BUCKET` を設定しないと、動画をサーバー内に保存するプレビューモードで動く。`PREVIEW_PASSWORD`（8文字以上）を入れると、合言葉でログインできる（管理者として入る）。Renderが再起動すると動画は消えるので、お試し用。R2とGoogleの設定を入れると本番モードになる。

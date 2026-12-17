@@ -63,8 +63,8 @@ function header() {
   </header>
   <div class="menu" id="menu" hidden>
     <div class="who"><b>${esc(me.user.name)}</b><span>${esc(me.user.email)}</span>${usageBar()}</div>
-    ${me.admin ? `<a href="/members" data-link>メンバー管理</a>` : ''}
-    <button id="logout">ログアウト</button>
+    ${me.admin && me.auth !== 'tailscale' ? `<a href="/members" data-link>メンバー管理</a>` : ''}
+    ${me.auth !== 'tailscale' ? `<button id="logout">ログアウト</button>` : ''}
   </div>`;
 }
 
@@ -277,6 +277,7 @@ async function send() {
 
 /* ---------- メンバー管理 ---------- */
 async function membersPage() {
+  if (me.auth === 'tailscale') return header() + `<main class="form pad"><div class="empty"><strong>メンバーはTailscaleで管理してるよ</strong>このPCを共有した人だけが入れる</div></main>`;
   if (!me.admin) return header() + `<main class="form pad"><div class="empty"><strong>管理者だけ使えるページ</strong></div></main>`;
   return header() + `<main class="form pad"><h1>メンバー管理</h1>
     <p class="hint">ここに追加したGoogleアカウントのメールアドレスの人だけがログインできる。外すとすぐ入れなくなる。</p>
@@ -292,7 +293,7 @@ function drawMembers(d) {
   });
 }
 async function bindMembers() {
-  if (!me.admin) return;
+  if (!me.admin || me.auth === 'tailscale') return;
   drawMembers(await api('/members'));
   $('#mForm').onsubmit = async e => {
     e.preventDefault(); $('#mErr').textContent = '';
@@ -327,7 +328,7 @@ async function route() {
 function bindHeader() {
   $('#sForm').onsubmit = e => { e.preventDefault(); query = $('#sIn').value.trim(); location.pathname === '/' ? route() : go('/'); };
   $('#meBtn').onclick = e => { e.stopPropagation(); $('#menu').hidden = !$('#menu').hidden; };
-  $('#logout').onclick = async () => { await fetch('/auth/logout', { method: 'POST' }); location.href = '/login'; };
+  const lo = $('#logout'); if (lo) lo.onclick = async () => { await fetch('/auth/logout', { method: 'POST' }); location.href = '/login'; };
 }
 document.addEventListener('click', e => {
   const menu = $('#menu'); if (menu && !menu.hidden && !menu.contains(e.target)) menu.hidden = true;

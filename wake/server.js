@@ -2,6 +2,7 @@
 // 依存パッケージなし（Node.js だけで動く）。設定は同じフォルダの config.json か環境変数。
 'use strict';
 const http = require('http');
+const https = require('https');
 const dgram = require('dgram');
 const net = require('net');
 const fs = require('fs');
@@ -37,7 +38,7 @@ const state = { pc: 'unknown', mc: C.mcHost ? 'unknown' : null, checkedAt: 0, wa
 
 function checkHttp(url) {
   return new Promise(ok => {
-    const req = http.get(url, { timeout: 2500 }, res => { res.resume(); ok(res.statusCode < 500); });
+    const req = (url.startsWith('https:') ? https : http).get(url, { timeout: 2500 }, res => { res.resume(); ok(res.statusCode < 500); });
     req.on('timeout', () => { req.destroy(); ok(false); });
     req.on('error', () => ok(false));
   });

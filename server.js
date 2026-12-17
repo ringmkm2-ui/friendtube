@@ -18,7 +18,7 @@ const PUBLIC_URL = (env.PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/$/,
 const SECURE = PUBLIC_URL.startsWith('https://');
 const SITE_NAME = env.SITE_NAME || 'FriendTube';
 const ADMINS = (env.ADMIN_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-const SESSION_SECRET = env.SESSION_SECRET || '';
+let SESSION_SECRET = env.SESSION_SECRET || '';
 const LIMIT_BYTES = Math.floor(Number(env.STORAGE_LIMIT_GB || 9.5) * 1024 ** 3);
 const MAX_UPLOAD = Math.floor(Number(env.MAX_UPLOAD_MB || 4096) * 1024 ** 2);
 const MIB = 1024 ** 2;
@@ -29,16 +29,30 @@ const BUCKET = env.R2_BUCKET;
 const DEV_LOGIN = env.DEV_LOGIN === '1' && !SECURE; // テスト専用。httpsの本番では絶対に有効にならない
 // プレビューモード：R2が未設定ならサーバー内に保存（再起動で消える）。合言葉でログインできる
 const LOCAL = !BUCKET;
+const DATA_ROOT = path.resolve(env.DATA_DIR || path.join(__dirname, 'data'));
 const PREVIEW_PASSWORD = env.PREVIEW_PASSWORD || '';
 const GOOGLE = !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
-if (LOCAL && !ADMINS.length) ADMINS.push('preview@friendtube.local');
+// 家サーバー用：Tailscale Serve 経由のアクセスだけ受け付け、Tailscaleのアカウントで誰かを判断する（パスワード不要）
+const TAILSCALE = env.AUTH === 'tailscale';
+const HOST = env.HOST || (TAILSCALE ? '127.0.0.1' : '0.0.0.0');
+if (LOCAL && !ADMINS.length && !TAILSCALE) ADMINS.push('preview@friendtube.local');
+// 家サーバーでは署名用の秘密鍵を自動で作って保存しておく
+if (LOCAL && !SESSION_SECRET) {
+  const f = path.join(DATA_ROOT, '.secret');
+  try { SESSION_SECRET = require('fs').readFileSync(f, 'utf8').trim(); }
+  catch (e) {
+    SESSION_SECRET = crypto.randomBytes(48).toString('base64url');
+    require('fs').mkdirSync(DATA_ROOT, { recursive: true });
+    require('fs').writeFileSync(f, SESSION_SECRET, { mode: 0o600 });
+  }
+}
 
-const missing = ['SESSION_SECRET', 'ADMIN_EMAILS'].filter(k => !env[k] && !(k === 'ADMIN_EMAILS' && LOCAL));
+const missing = ['SESSION_SECRET', 'ADMIN_EMAILS'].filter(k => !(k === 'SESSION_SECRET' ? SESSION_SECRET : env[k]) && !(k === 'ADMIN_EMAILS' && LOCAL));
 if (!LOCAL) {
   ['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY'].forEach(k => { if (!env[k]) missing.push(k); });
   if (!env.S3_ENDPOINT && !env.R2_ACCOUNT_ID) missing.push('R2_ACCOUNT_ID');
 }
-if (!GOOGLE && !DEV_LOGIN && !PREVIEW_PASSWORD) missing.push('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET');
+if (!GOOGLE && !DEV_LOGIN && !PREVIEW_PASSWORD && !TAILSCALE) missing.push('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET');
 if (missing.length) { console.error('環境変数が足りない: ' + missing.join(', ')); process.exit(1); }
 if (SESSION_SECRET.length < 32) { console.error('SESSION_SECRET は32文字以上にしてね'); process.exit(1); }
 if (PREVIEW_PASSWORD && PREVIEW_PASSWORD.length < 8) { console.error('PREVIEW_PASSWORD は8文字以上にしてね'); process.exit(1); }
@@ -113,7 +127,7 @@ if (!LOCAL) {
     diskFree: async () => Infinity
   };
 } else {
-  const ROOT = path.resolve(env.DATA_DIR || path.join(__dirname, 'data'));
+  const ROOT = DATA_ROOT;
   const localUploads = new Map(); // uploadId -> { key, done:Set<partNo> }
   const file = key => {
     const f = path.resolve(ROOT, key);
@@ -285,7 +299,23 @@ function readCookie(req, name) {
   const c = (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(name + '='));
   return c ? decodeURIComponent(c.slice(name.length + 1)) : null;
 }
+// Tailscale-User-Name は日本語だと RFC 2047 でエンコードされてくることがある
+function mimeDecode(v) {
+  return String(v || '').replace(/=\?([\w-]+)\?([qQbB])\?([^?]*)\?=/g, (all, cs, enc, txt) => {
+    try {
+      const buf = /b/i.test(enc) ? Buffer.from(txt, 'base64')
+        : Buffer.from(txt.replace(/_/g, ' ').replace(/=([0-9a-f]{2})/gi, (m, h) => String.fromCharCode(parseInt(h, 16))), 'latin1');
+      return new TextDecoder(cs).decode(buf);
+    } catch (e) { return all; }
+  }).trim().slice(0, 60);
+}
 function sessionUser(req) {
+  if (TAILSCALE) {
+    const login = String(req.get('tailscale-user-login') || '').trim().toLowerCase();
+    if (!login) return null; // Serve を通っていない（＝Tailscale外からの直接アクセス）
+    const pic = String(req.get('tailscale-user-profile-pic') || '');
+    return { email: login, name: mimeDecode(req.get('tailscale-user-name')) || login.split('@')[0], picture: /^https:\/\//.test(pic) ? pic : '' };
+  }
   const raw = readCookie(req, 'ft_s');
   if (!raw || !raw.includes('.')) return null;
   const [body, sig] = raw.split('.');
@@ -319,6 +349,9 @@ app.get('/healthz', (req, res) => res.send('ok'));
 
 app.get('/login', (req, res) => {
   if (sessionUser(req)) return res.redirect('/');
+  if (TAILSCALE) return res.status(403).send(page(SITE_NAME, `<div class="brand">${logo}${esc(SITE_NAME)}</div>
+    <p>このサイトは <b>Tailscale</b> につないだ状態でだけ開けるよ。</p>
+    <p class="sub">Tailscaleアプリをオンにして、Ringから届いたリンクで開き直してね。</p>`));
   res.send(page(SITE_NAME, `<div class="brand">${logo}${esc(SITE_NAME)}</div><p class="sub">友達専用の動画サイト</p>
     ${GOOGLE ? `<a class="btn main big" href="/auth/google">Googleでログイン</a>` : ''}
     ${PREVIEW_PASSWORD ? `<form action="/auth/preview" method="post" class="pv"><p class="sub" style="margin:0">プレビュー用</p>
@@ -424,7 +457,8 @@ api.use((req, res, next) => {
   // 他サイトからの書き込みリクエストを弾く
   if (req.method !== 'GET') {
     const origin = req.get('origin');
-    if (origin && origin !== PUBLIC_URL) return res.status(403).json({ error: '不正なリクエスト' });
+    // Tailscale Serve 経由では外向きのURLが分からないので、JSON必須（他サイトからは送れない）で守る
+    if (origin && (!TAILSCALE || env.PUBLIC_URL) && origin !== PUBLIC_URL) return res.status(403).json({ error: '不正なリクエスト' });
     if (!req.is('application/json') && req.method !== 'DELETE') return res.status(415).json({ error: 'JSONで送ってね' });
   }
   const u = sessionUser(req);
@@ -451,7 +485,7 @@ async function pub(v, req, withVideo) {
 api.get('/me', wrap(async (req, res) => {
   const used = await refreshUsage();
   const limit = await capacity(used);
-  res.json({ user: req.user, admin: req.admin, site: SITE_NAME, preview: LOCAL, usage: { used, limit }, maxUpload: MAX_UPLOAD });
+  res.json({ user: req.user, admin: req.admin, site: SITE_NAME, preview: LOCAL && !!PREVIEW_PASSWORD, auth: TAILSCALE ? 'tailscale' : 'login', usage: { used, limit }, maxUpload: MAX_UPLOAD });
 }));
 
 api.get('/videos', wrap(async (req, res) => {
@@ -560,5 +594,5 @@ api.delete('/members/:email', adminOnly, wrap(async (req, res) => {
 app.use('/api', api);
 app.use((req, res) => res.status(404).send(page('見つからない', '<p>ページが見つからない</p><a class="btn" href="/">ホームへ</a>')));
 
-loadState().then(() => app.listen(PORT, () => console.log(`${SITE_NAME} 起動: ${PUBLIC_URL}`)))
+loadState().then(() => app.listen(PORT, HOST, () => console.log(`${SITE_NAME} 起動: ${TAILSCALE ? `http://${HOST}:${PORT}（Tailscale Serve から公開）` : PUBLIC_URL}`)))
   .catch(e => { console.error('R2に接続できない:', e.message); process.exit(1); });
