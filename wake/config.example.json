@@ -1,0 +1,10 @@
+{
+  "PC_MAC": "AA:BB:CC:DD:EE:FF",
+  "PC_CHECK_URL": "http://192.168.1.20:3000/healthz",
+  "OPEN_URL": "http://msi:3000",
+  "MC_HOST": "192.168.1.20",
+  "MC_PORT": 25565,
+  "PORT": 8080,
+  "BOOT_SECONDS": 90,
+  "SITE_NAME": "FriendTube"
+}

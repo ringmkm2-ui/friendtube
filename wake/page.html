@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>__NAME__ 起動</title>
+<meta name="theme-color" content="#0f0f0f">
+<style>
+/* 電源スイッチ1つの画面。状態は色と輪っかで見せる */
+:root{color-scheme:light dark;--bg:light-dark(#f7f7f7,#0f0f0f);--card:light-dark(#ffffff,#1b1b1b);--ink:light-dark(#0f0f0f,#f1f1f1);--sub:light-dark(#5f5f5f,#a8a8a8);--line:light-dark(#e3e3e3,#2e2e2e);--red:#ff2d2d;--green:light-dark(#0a8f4a,#2fd27a);--amber:light-dark(#b86e00,#ffb340);--track:light-dark(#e9e9e9,#2a2a2a)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;display:flex;flex-direction:column;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+header{display:flex;align-items:center;gap:8px;font-weight:700;font-size:19px;letter-spacing:-.03em}
+header svg{width:32px;height:22px}
+main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding-block:24px}
+.dial{position:relative;width:min(240px,62vw);aspect-ratio:1}
+.dial svg.ring{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:7}
+.ring .tr{stroke:var(--track)}
+.ring .pr{stroke:var(--ink);stroke-linecap:round;transition:stroke-dashoffset .9s linear,stroke .3s}
+.btn-power{position:absolute;inset:14px;border-radius:50%;border:0;display:grid;place-items:center;cursor:pointer;background:var(--card);color:var(--ink);box-shadow:0 1px 0 var(--line) inset,0 6px 24px rgba(0,0,0,.08);transition:transform .12s,background .3s,color .3s}
+.btn-power:disabled{cursor:default}
+.btn-power:not(:disabled):hover{transform:scale(1.02)}
+.btn-power:not(:disabled):active{transform:scale(.97)}
+.btn-power:focus-visible{outline:3px solid var(--red);outline-offset:4px}
+.btn-power svg{width:38%;height:38%}
+.s-down .btn-power{background:var(--red);color:#fff}
+.s-down .pr{stroke:var(--red)}
+.s-waking .pr{stroke:var(--amber)}
+.s-waking .btn-power{color:var(--amber)}
+.s-up .pr{stroke:var(--green)}
+.s-up .btn-power{color:var(--green)}
+.s-slow .pr{stroke:var(--amber)}
+h1{margin:0;font-size:clamp(30px,8vw,40px);line-height:1.1;letter-spacing:-.02em}
+.sub{margin:0;color:var(--sub);max-width:30em}
+.open{display:inline-flex;align-items:center;justify-content:center;height:50px;padding:0 28px;border-radius:25px;background:var(--ink);color:var(--bg);font-weight:700;font-size:17px;text-decoration:none}
+.open:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+.ghost{height:42px;padding:0 20px;border-radius:21px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:600;cursor:pointer}
+.rows{width:min(360px,100%);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 16px}
+.rows div{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-top:1px solid var(--line);font-size:15px}
+.rows div:first-child{border-top:0}
+.rows span:first-child{color:var(--sub)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:1px;background:var(--sub)}
+.dot.up{background:var(--green)}
+.dot.down{background:var(--red)}
+.dot.wait{background:var(--amber)}
+.tips{width:min(360px,100%);text-align:left;font-size:14px;color:var(--sub);margin:0;padding-left:1.2em}
+footer{text-align:center;font-size:13px;color:var(--sub)}
+@media(prefers-reduced-motion:reduce){.ring .pr,.btn-power{transition:none}}
+</style>
+</head>
+<body>
+<header><svg viewBox="0 0 32 22" aria-hidden="true"><rect width="32" height="22" rx="6" fill="#ff2d2d"/><path d="M13 6.5v9l7.5-4.5z" fill="#fff"/></svg>__NAME__</header>
+
+<main id="m" class="s-unknown">
+  <div class="dial">
+    <svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle class="tr" cx="50" cy="50" r="46"/><circle class="pr" id="pr" cx="50" cy="50" r="46" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg>
+    <button class="btn-power" id="pw" disabled aria-label="PCを起動する">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v8"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/></svg>
+    </button>
+  </div>
+  <h1 id="ttl">確認中…</h1>
+  <p class="sub" id="sub">PCの様子を見てる</p>
+  <a class="open" id="open" href="#" hidden>FriendTubeを開く</a>
+  <button class="ghost" id="retry" hidden>もう一回起こす</button>
+  <ol class="tips" id="tips" hidden>
+    <li>PCのコンセントやLANケーブルが抜けてないか</li>
+    <li>電源ボタンで普通に起動して、FriendTubeが動くか</li>
+    <li>それでもダメなら Ring に連絡</li>
+  </ol>
+  <div class="rows" id="rows">
+    <div><span>PC</span><span id="rPc"><i class="dot"></i>確認中</span></div>
+    <div id="rowMc" hidden><span>Minecraft鯖</span><span id="rMc"><i class="dot"></i>確認中</span></div>
+  </div>
+</main>
+<footer id="ft">　</footer>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+let st = null, mine = false, redirectAt = 0, timer = null, lastOk = 0;
+
+function setRing(p) { const r = $('#pr'); r.setAttribute('stroke-dashoffset', String(100 - Math.max(0, Math.min(100, p)))); r.style.strokeOpacity = p > 0 ? 1 : 0; }
+function dot(cls, text) { return `<i class="dot ${cls}"></i>${text}`; }
+
+function render() {
+  const m = $('#m'), pw = $('#pw');
+  $('#open').hidden = $('#retry').hidden = $('#tips').hidden = true;
+  if (!st) return;
+  $('#open').href = st.open;
+  let cls;
+  if (st.pc === 'up') {
+    cls = 's-up'; setRing(100);
+    $('#ttl').textContent = '起きてる';
+    $('#sub').textContent = mine ? 'PCが起きた！もうすぐ開くよ' : 'FriendTubeを見られるよ';
+    $('#open').hidden = false;
+    pw.disabled = true; pw.setAttribute('aria-label', 'PCは起動済み');
+    $('#rPc').innerHTML = dot('up', '動いてる');
+    if (mine && !redirectAt) { redirectAt = Date.now() + 2500; setTimeout(() => { location.href = st.open; }, 2500); }
+  } else if (st.waking !== null) {
+    const p = st.waking / st.bootSec * 100, slow = st.waking > st.bootSec * 2;
+    cls = slow ? 's-slow' : 's-waking'; setRing(slow ? 100 : Math.min(96, p));
+    $('#ttl').textContent = slow ? 'なかなか起きない…' : `起動中… ${st.waking}秒`;
+    $('#sub').textContent = slow ? '起動信号は送ったけど、PCから返事がない' : `だいたい${st.bootSec}秒で起きる。このまま待っててね`;
+    pw.disabled = true; pw.setAttribute('aria-label', '起動中');
+    $('#rPc').innerHTML = dot('wait', '起動中');
+    if (slow) { $('#retry').hidden = false; $('#tips').hidden = false; }
+  } else {
+    cls = 's-down'; setRing(0);
+    $('#ttl').textContent = '寝てる';
+    $('#sub').textContent = 'まん中のボタンを押すとPCが起きるよ';
+    pw.disabled = false; pw.setAttribute('aria-label', 'PCを起動する');
+    $('#rPc').innerHTML = dot('down', '止まってる');
+  }
+  m.className = cls;
+  $('#rowMc').hidden = st.mc === null;
+  if (st.mc !== null) $('#rMc').innerHTML = st.mc === 'up' ? dot('up', '動いてる') : st.pc === 'up' ? dot('down', '止まってる') : dot('', 'PCが起きたら動く');
+}
+
+async function poll() {
+  clearTimeout(timer);
+  try {
+    const r = await fetch('/api/status', { cache: 'no-store' });
+    st = await r.json(); lastOk = Date.now();
+    render();
+  } catch (e) {
+    $('#ttl').textContent = 'つながらない';
+    $('#sub').textContent = 'このページの電波が切れてるかも。Tailscaleがオンになってるか確認してね';
+  }
+  timer = setTimeout(poll, st && st.waking !== null ? 2500 : 10000);
+}
+
+async function wake() {
+  const pw = $('#pw'); pw.disabled = true; mine = true;
+  $('#ttl').textContent = '起こしてる…';
+  try {
+    const r = await fetch('/api/wake', { method: 'POST', headers: { 'X-Wake': '1' } });
+    st = await r.json(); render();
+  } catch (e) { $('#sub').textContent = '起動信号を送れなかった。もう一回押してみて'; pw.disabled = false; }
+  timer = setTimeout(poll, 2500);
+}
+$('#pw').onclick = wake;
+$('#retry').onclick = wake;
+
+setInterval(() => {
+  if (!lastOk) return;
+  const s = Math.round((Date.now() - lastOk) / 1000);
+  $('#ft').textContent = s < 5 ? 'いま確認した' : `${s}秒前に確認`;
+}, 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+poll();
+}
+</script>
+</body>
+</html>
