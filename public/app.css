@@ -252,8 +252,6 @@ body.navopen .sidenav{transform:none!important}
 .sinfo p{margin:8px 0 0;font-size:14px}
 .sacts{display:flex;flex-direction:column;gap:16px;padding-bottom:8px}
 .sact{display:flex;flex-direction:column;align-items:center;gap:4px;border:0;background:none;cursor:pointer}
-.sact .ic{width:48px;height:48px;padding:12px;border-radius:50%;background:var(--chip)}
-.sact.on .ic{color:var(--blue)}
 .sact small{font-size:12px;font-weight:600}
 
 /* ---------- チャンネル ---------- */
@@ -439,8 +437,53 @@ body.center{min-height:100svh;display:grid;place-items:center;padding:16px}
  .short{padding:0;gap:0;position:relative}
  .sframe{border-radius:0;width:100%;aspect-ratio:auto}
  .sacts{position:absolute;right:8px;bottom:90px;padding:0}
- .sact .ic{background:rgba(0,0,0,.35);color:#fff}
  .sact small{color:#fff;text-shadow:0 1px 2px #000}
  .toast{left:12px;right:12px;max-width:none}
 }
 @media(prefers-reduced-motion:reduce){.thumb img,.sidenav{transition:none}}
+
+/* ---------- Liquid Glass（liquid-glass.js がガラスにした部品の下ごしらえ） ---------- */
+.glassy dialog::backdrop{background:rgba(0,0,0,.22)}
+.glassy .np-head{position:static;background:none}
+.glassy .search{border-radius:20px;height:40px;align-self:center}
+.glassy .search input,.glassy .search button{background:transparent;border-color:transparent}
+.glassy .search button{border-left:1px solid color-mix(in srgb,var(--ink) 18%,transparent)}
+.glassy .bottomnav{border-top-color:transparent}
+.pop{position:fixed}
+.ptap{position:absolute;inset:0;z-index:1;touch-action:manipulation}
+.pui{position:absolute;inset:0;z-index:2;pointer-events:none;visibility:hidden}
+.player.ui .pui,.player.paused .pui{visibility:visible}
+.player.broken .pui,.player.broken .ptap{display:none}
+.pui button{pointer-events:auto;color:#fff;cursor:pointer;border:0;background:none;display:grid;place-items:center}
+.gb{width:44px;height:44px;border-radius:50%}
+.gb .ic{width:20px;height:20px}
+.gb.big{position:absolute;left:50%;top:50%;width:72px;height:72px;margin:-36px 0 0 -36px}
+.gb.big .ic{width:30px;height:30px}
+.player:not(.paused) .gb.big{display:none}
+.pbot{position:absolute;left:0;right:0;bottom:0;padding:0 12px 10px;display:flex;flex-direction:column;gap:6px}
+.prow{display:flex;align-items:center;gap:8px}
+.prow .sp{flex:1}
+.gcap{pointer-events:auto;display:flex;align-items:center;height:44px;border-radius:22px;padding:0 6px;color:#fff}
+.gbi{width:36px;height:36px;border-radius:50%}
+.gbi .ic{width:22px;height:22px}
+.gbi.on{color:#7cc4ff}
+.gtime{font-size:13px;font-variant-numeric:tabular-nums;padding:0 10px 0 4px;white-space:nowrap}
+.seek{pointer-events:auto;position:relative;height:22px;cursor:pointer;touch-action:none;margin:0 6px}
+.seek i{position:absolute;left:0;top:9px;height:4px;border-radius:2px}
+.seek .sbuf{right:0;background:rgba(255,255,255,.28)}
+.seek .sbuf::after{content:"";position:absolute;inset:0;width:calc(var(--b,0)*100%);background:rgba(255,255,255,.35);border-radius:2px}
+.seek .sfill{width:calc(var(--p,0)*100%);background:#fff;box-shadow:0 0 4px rgba(0,0,0,.4)}
+.seek .sknob{left:calc(var(--p,0)*100% - 7px);top:4px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.5);transition:transform .12s}
+.seek.drag .sknob{transform:scale(1.35)}
+.seek.drag i:not(.sknob){top:8px;height:6px}
+.pflash{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:3;color:#fff;font-weight:700;font-size:15px;background:rgba(0,0,0,.45);padding:8px 14px;border-radius:20px;opacity:0;pointer-events:none}
+.pflash.on{animation:pflash .7s ease-out}
+@keyframes pflash{0%{opacity:1}70%{opacity:1}100%{opacity:0}}
+.nextup{z-index:4}
+.player.fs{border-radius:0;aspect-ratio:auto}
+.player.fs video{object-fit:contain}
+.sact .sic{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;background:var(--chip)}
+.sact .sic .ic{width:24px;height:24px}
+.sact.on .sic{color:var(--blue)}
+@media(max-width:700px){.sact .sic{background:rgba(0,0,0,.35);color:#fff}.gtime{font-size:12px}.gb.big{width:64px;height:64px;margin:-32px 0 0 -32px}}
+@media(prefers-reduced-motion:reduce){.pflash.on{animation:none;opacity:0}}

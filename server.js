@@ -452,6 +452,7 @@ if (store.mount) store.mount(app);
 
 /* ---------- 画面（1ページのアプリ。/api 以外は全部 index.html） ---------- */
 app.get('/app.css', (req, res) => res.sendFile(path.join(__dirname, 'public', 'app.css')));
+app.get('/liquid-glass.js', (req, res) => res.sendFile(path.join(__dirname, 'public', 'liquid-glass.js'))); // ガラスの部品（中身は見た目だけ）
 app.get('/app.js', (req, res) => {
   if (!sessionUser(req)) return res.status(401).end();
   res.sendFile(path.join(__dirname, 'public', 'app.js'));

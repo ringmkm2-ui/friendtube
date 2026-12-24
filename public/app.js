@@ -34,6 +34,11 @@ const P = {
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
   edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
   play: 'M7 4v16l13-8z',
+  pause: 'M7 4h3v16H7zM14 4h3v16h-3z',
+  vol: 'M4 9h4l5-4v14l-5-4H4zM16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11',
+  mute: 'M4 9h4l5-4v14l-5-4H4zM16 9.5l5 5M21 9.5l-5 5',
+  full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
+  unfull: 'M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5',
   shuffle: 'M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5',
   close: 'M6 6l12 12M18 6 6 18',
   dots: 'M12 6h.01M12 12h.01M12 18h.01',
@@ -53,6 +58,76 @@ const icf = n => `<svg class="ic" viewBox="0 0 24 24" fill="currentColor" stroke
 
 let me = null, cleanupFns = [];
 const onLeave = fn => cleanupFns.push(fn);
+
+/* ================= Liquid Glass（liquid-glass.js の attach で普通のHTMLをガラスにする） ================= */
+const LG = window.LiquidGlass && LiquidGlass.attach ? LiquidGlass : null;
+const darkQ = matchMedia('(prefers-color-scheme: dark)');
+const glassTheme = () => darkQ.matches ? 'dark' : 'light';
+const glassLive = new Set();
+function glass(el, o = {}) {
+  if (!LG || !el) return null;
+  try {
+    const h = LG.attach(el, { theme: glassTheme(), ...o });
+    glassLive.add(h);
+    const d = h.detach; h.detach = () => { glassLive.delete(h); d(); };
+    return h;
+  } catch (e) { console.warn('glass', e); return null; }
+}
+const glassPage = (el, o) => { const h = glass(el, o); if (h) onLeave(() => h.detach()); return h; }; // ページを移ったら外す
+function toggleFull() {
+  const box = $('#player'), vid = $('#vid'); if (!box) return;
+  if (document.fullscreenElement) return document.exitFullscreen().catch(() => {});
+  if (box.requestFullscreen) box.requestFullscreen().catch(() => {});
+  else if (vid?.webkitEnterFullscreen) vid.webkitEnterFullscreen(); // iPhoneは画面全体のプレーヤーになる
+}
+function playerUI(vid, setCC) {
+  const box = $('#player'), tap = $('#ptap'), big = $('#gBig'), pl = $('#gPlay'), mute = $('#gMute'), tm = $('#gTime'), seek = $('#seek'), full = $('#gFull'), cc = $('#gCC'), fl = $('#pflash');
+  glassPage(big, { theme: 'dark' }); glassPage(pl, { theme: 'dark' }); $$('.gcap', box).forEach(e => glassPage(e, { theme: 'dark' }));
+  let hideT = 0, seeking = false;
+  const upd = () => { const p = vid.paused; pl.innerHTML = big.innerHTML = p ? icf('play') : icf('pause'); pl.setAttribute('aria-label', p ? '再生' : '一時停止'); big.setAttribute('aria-label', p ? '再生' : '一時停止'); box.classList.toggle('paused', p); if (!p) show(); };
+  const tupd = () => {
+    const d = vid.duration || 0, t = vid.currentTime || 0; tm.textContent = `${dur(t)} / ${dur(d)}`;
+    seek.style.setProperty('--p', d ? Math.min(1, t / d) : 0);
+    try { const b = vid.buffered; seek.style.setProperty('--b', d && b.length ? b.end(b.length - 1) / d : 0); } catch (e) {}
+  };
+  const vupd = () => { mute.innerHTML = ic(vid.muted || vid.volume === 0 ? 'mute' : 'vol'); };
+  const show = () => { box.classList.add('ui'); clearTimeout(hideT); hideT = setTimeout(() => { if (!vid.paused && !seeking && !$('.pop')) box.classList.remove('ui'); }, 2800); };
+  const flash = s => { fl.textContent = s; fl.classList.remove('on'); void fl.offsetWidth; fl.classList.add('on'); };
+  const toggle = () => { vid.paused ? vid.play().catch(() => {}) : vid.pause(); };
+  ['play', 'pause'].forEach(n => vid.addEventListener(n, upd));
+  ['timeupdate', 'durationchange', 'progress', 'loadedmetadata', 'seeked'].forEach(n => vid.addEventListener(n, tupd));
+  vid.addEventListener('volumechange', vupd);
+  big.onclick = pl.onclick = e => { e.stopPropagation(); toggle(); show(); };
+  mute.onclick = () => { vid.muted = !vid.muted; show(); };
+  $('#gSp').onclick = e => { $('#spBtn').onclick({ currentTarget: e.currentTarget, stopPropagation() { e.stopPropagation(); } }); show(); };
+  if (cc) cc.onclick = () => { const on = !store.get('cc', false); setCC(on); cc.classList.toggle('on', on); show(); };
+  full.onclick = () => toggleFull();
+  const fsc = () => { const on = document.fullscreenElement === box; full.innerHTML = ic(on ? 'unfull' : 'full'); full.setAttribute('aria-label', on ? '全画面を終了' : '全画面'); box.classList.toggle('fs', on); };
+  document.addEventListener('fullscreenchange', fsc); onLeave(() => document.removeEventListener('fullscreenchange', fsc));
+  // 動画の上をタップ: マウスは再生/停止、指はボタンの出し入れ。指で2回タップすると左右で10秒もどる/すすむ
+  let lastTap = 0, tapT = 0;
+  tap.addEventListener('pointerup', e => {
+    if (e.pointerType === 'mouse') { if (e.button === 0) { toggle(); show(); } return; }
+    const now = Date.now(), r = tap.getBoundingClientRect(), x = (e.clientX - r.left) / r.width;
+    if (now - lastTap < 320 && (x < .4 || x > .6)) { clearTimeout(tapT); lastTap = now; vid.currentTime += x < .4 ? -10 : 10; flash(x < .4 ? '« 10秒' : '10秒 »'); return; }
+    lastTap = now; clearTimeout(tapT);
+    tapT = setTimeout(() => { box.classList.contains('ui') && !vid.paused ? box.classList.remove('ui') : show(); }, 260);
+  });
+  tap.addEventListener('dblclick', e => { if (lastTap && Date.now() - lastTap < 400 && e.sourceCapabilities?.firesTouchEvents) return; toggleFull(); });
+  box.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') show(); });
+  box.addEventListener('mouseleave', () => { if (!vid.paused && !seeking) box.classList.remove('ui'); });
+  // シークバー（指でもマウスでもなぞれる）
+  const seekTo = e => { const r = seek.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); if (vid.duration) { vid.currentTime = f * vid.duration; tupd(); } };
+  seek.addEventListener('pointerdown', e => { seeking = true; seek.setPointerCapture(e.pointerId); seek.classList.add('drag'); seekTo(e); show(); });
+  seek.addEventListener('pointermove', e => { if (seeking) seekTo(e); });
+  const end = () => { if (!seeking) return; seeking = false; seek.classList.remove('drag'); show(); };
+  seek.addEventListener('pointerup', end); seek.addEventListener('pointercancel', end);
+  vid.addEventListener('error', () => box.classList.add('broken'));
+  onLeave(() => { clearTimeout(hideT); clearTimeout(tapT); });
+  upd(); tupd(); vupd(); show();
+}
+darkQ.addEventListener?.('change', () => glassLive.forEach(h => h.update({ theme: glassTheme() })));
+if (LG) document.documentElement.classList.add('glassy');
 
 async function api(path, opt = {}) {
   const r = await fetch('/api' + path, {
@@ -138,6 +213,7 @@ function dialog(html) {
   const d = $('#dlg');
   d.onclose = null; if (d.open) d.close(); // 前のダイアログを閉じてから開き直す
   d.innerHTML = html; d.showModal();
+  const g = glass(d, { blur: .9 }); if (g) d.addEventListener('close', () => g.detach(), { once: true });
   d.onclick = e => { if (e.target === d) d.close(); };
   $$('[data-close]', d).forEach(b => b.onclick = () => d.close());
   return d;
@@ -193,6 +269,8 @@ function shell(content, opt = {}) {
   </nav>`;
 }
 function bindShell() {
+  glassPage($('header.top')); glassPage($('#sForm'), { style: 'clear' }); glassPage($('.bottomnav'));
+  glassPage($('#menu'), { blur: .9 }); glassPage($('#npanel'), { blur: .9 });
   $('#sForm').onsubmit = e => { e.preventDefault(); const q = $('#sIn').value.trim(); if (q) go('/results?q=' + encodeURIComponent(q)); };
   $('#sOpen').onclick = () => { document.body.classList.add('searching'); $('#sIn').focus(); };
   $('#sIn').onblur = () => setTimeout(() => document.body.classList.remove('searching'), 150);
@@ -250,9 +328,22 @@ async function pageWatch(id, q) {
   return `<div class="watch ${store.get('theater', false) ? 'theater' : ''}" id="watch">
     <div class="wmain">
       <div class="player" id="player">
-        <video id="vid" src="${esc(v.src)}" controls playsinline preload="metadata" ${v.thumb ? `poster="${esc(v.thumb)}"` : ''}>
+        <video id="vid" src="${esc(v.src)}" ${LG ? '' : 'controls'} playsinline preload="metadata" ${v.thumb ? `poster="${esc(v.thumb)}"` : ''}>
           ${v.captions ? `<track kind="subtitles" src="/api/videos/${esc(v.id)}/captions.vtt" srclang="ja" label="日本語" ${store.get('cc', false) ? 'default' : ''}>` : ''}
         </video>
+        ${LG ? `<div class="ptap" id="ptap"></div><div class="pflash" id="pflash"></div>
+        <div class="pui">
+          <button class="gb big" id="gBig" aria-label="再生">${icf('play')}</button>
+          <div class="pbot">
+            <div class="seek" id="seek" aria-label="再生位置"><i class="sbuf"></i><i class="sfill"></i><i class="sknob"></i></div>
+            <div class="prow">
+              <button class="gb" id="gPlay" aria-label="再生">${icf('play')}</button>
+              <div class="gcap"><button class="gbi" id="gMute" aria-label="ミュート">${ic('vol')}</button><span class="gtime" id="gTime">0:00 / 0:00</span></div>
+              <span class="sp"></span>
+              <div class="gcap"><button class="gbi" id="gSp" aria-label="再生速度">${ic('speed')}</button>${v.captions ? `<button class="gbi ${store.get('cc', false) ? 'on' : ''}" id="gCC" aria-label="字幕">${ic('cc')}</button>` : ''}<button class="gbi" id="gFull" aria-label="全画面">${ic('full')}</button></div>
+            </div>
+          </div>
+        </div>` : ''}
         <div class="nextup" id="nextup" hidden></div>
       </div>
       <p class="err" id="playErr" hidden>このブラウザでは再生できない形式みたい。別のブラウザ（Safariなど）で開くか、投稿した人に「互換性優先」で撮り直してもらってね。</p>
@@ -321,7 +412,7 @@ function bindWatch(id, q) {
   // チャプター表示
   if (W.chs.length) vid.addEventListener('timeupdate', () => {
     const c = [...W.chs].reverse().find(x => vid.currentTime >= x.t);
-    $('#chap').textContent = c ? '・ ' + c.title : '';
+    const ce = $('#chap'); if (ce) ce.textContent = c ? '・ ' + c.title : ''; // ページを離れた直後にも呼ばれることがある
   });
 
   // 説明・コメントの時刻リンク
@@ -348,6 +439,7 @@ function bindWatch(id, q) {
   const cc = $('#ccBtn');
   const setCC = on => { if (vid.textTracks[0]) vid.textTracks[0].mode = on ? 'showing' : 'hidden'; store.set('cc', on); cc?.classList.toggle('on', on); };
   if (cc) { cc.onclick = () => setCC(!store.get('cc', false)); vid.textTracks[0] && (vid.textTracks[0].mode = store.get('cc', false) ? 'showing' : 'hidden'); }
+  if (LG) playerUI(vid, setCC);
 
   // 次の動画へ（自動再生）
   vid.addEventListener('ended', () => {
@@ -369,7 +461,7 @@ function bindWatch(id, q) {
       k: () => vid.paused ? vid.play() : vid.pause(), ' ': () => vid.paused ? vid.play() : vid.pause(),
       j: () => { vid.currentTime -= 10; }, l: () => { vid.currentTime += 10; },
       ArrowLeft: () => { vid.currentTime -= 5; }, ArrowRight: () => { vid.currentTime += 5; },
-      f: () => document.fullscreenElement ? document.exitFullscreen() : $('#player').requestFullscreen?.(),
+      f: () => toggleFull(),
       m: () => { vid.muted = !vid.muted; toast(vid.muted ? 'ミュート' : 'ミュート解除'); },
       t: () => $('#thBtn').click(), i: () => $('#pipBtn').click(), c: () => cc && cc.click(),
       '>': () => setSpeed(speeds[Math.min(speeds.length - 1, speeds.indexOf(vid.playbackRate) + 1)] || 1),
@@ -407,15 +499,18 @@ function nextVideo() {
 const goNext = nx => go('/watch/' + nx.id + (W.pl ? '?list=' + encodeURIComponent(W.listId) : ''));
 
 function popMenu(anchor, items) {
-  $$('.pop').forEach(x => x.remove());
+  $$('.pop').forEach(x => x._close ? x._close() : x.remove());
   const m = document.createElement('div'); m.className = 'pop';
   m.innerHTML = items.map((it, i) => `<button data-i="${i}" class="${it.on ? 'on' : ''} ${it.danger ? 'danger' : ''}">${it.icon ? ic(it.icon) : ''}${esc(it.text)}${it.on ? ic('check', 'ck') : ''}</button>`).join('');
-  document.body.append(m);
-  const r = anchor.getBoundingClientRect();
-  m.style.top = Math.min(innerHeight - m.offsetHeight - 8, r.bottom + 6) + scrollY + 'px';
+  (document.fullscreenElement || document.body).append(m);
+  const r = anchor.getBoundingClientRect(), up = r.bottom + 6 + m.offsetHeight > innerHeight - 8;
+  m.style.top = Math.max(8, up ? r.top - 6 - m.offsetHeight : r.bottom + 6) + 'px';
   m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, r.right - m.offsetWidth)) + 'px';
-  m.onclick = e => { const b = e.target.closest('button'); if (b) { items[b.dataset.i].fn(); m.remove(); } };
-  setTimeout(() => document.addEventListener('click', function off(e) { if (!m.contains(e.target)) { m.remove(); document.removeEventListener('click', off); } }), 0);
+  const g = glass(m, { blur: .9 });
+  const off = e => { if (!m.contains(e.target)) m._close(); };
+  m._close = () => { g?.detach(); m.remove(); document.removeEventListener('click', off); };
+  m.onclick = e => { const b = e.target.closest('button'); if (b) { m._close(); items[b.dataset.i].fn(); } };
+  setTimeout(() => document.addEventListener('click', off), 0);
 }
 
 async function subscribe(btn, after) {
@@ -583,11 +678,11 @@ async function pageShorts(id) {
       <button class="smute" aria-label="音を出す">🔇 タップで音を出す</button>
       <div class="sinfo"><a href="/channel/${esc(v.by.key)}" data-link class="ochan">${avatar(v.by, 'av sm')}<b>@${esc(v.by.name)}</b></a><p>${esc(v.title)}</p></div></div>
     <div class="sacts">
-      <button class="sact" data-a="like">${ic('like')}<small>${num(v.likes)}</small></button>
-      <button class="sact" data-a="comments">${ic('comment')}<small>${num(v.comments)}</small></button>
-      <button class="sact" data-a="share">${ic('share')}<small>共有</small></button>
-      <button class="sact" data-a="save">${ic('save')}<small>保存</small></button>
-      <a class="sact" href="/watch/${esc(v.id)}" data-link>${ic('play')}<small>通常</small></a>
+      <button class="sact" data-a="like"><span class="sic">${ic('like')}</span><small>${num(v.likes)}</small></button>
+      <button class="sact" data-a="comments"><span class="sic">${ic('comment')}</span><small>${num(v.comments)}</small></button>
+      <button class="sact" data-a="share"><span class="sic">${ic('share')}</span><small>共有</small></button>
+      <button class="sact" data-a="save"><span class="sic">${ic('save')}</span><small>保存</small></button>
+      <a class="sact" href="/watch/${esc(v.id)}" data-link><span class="sic">${ic('play')}</span><small>通常</small></a>
     </div></section>`).join('')}</div>`;
 }
 function bindShorts() {
@@ -599,10 +694,11 @@ function bindShorts() {
       if (!vid.src) { const d = await api('/videos/' + id + (viewed.has(id) ? '' : '?view=1')).catch(() => null); viewed.add(id); if (d) { vid.src = d.video.src; sec._v = d.video; } }
       vid.muted = !unmuted; vid.play().catch(() => {});
       history.replaceState(null, '', '/shorts/' + id);
-    } else { vid.pause(); }
+      if (!sec._g) { const onVideo = matchMedia('(max-width:700px)').matches; sec._g = $$('.sic', sec).map(el => glass(el, { press: true, theme: onVideo ? 'dark' : glassTheme() })); }
+    } else { vid.pause(); sec._g?.forEach(h => h?.detach()); sec._g = null; }
   }), { threshold: [0, 0.6, 1] });
   $$('.short', root).forEach(s => io.observe(s));
-  onLeave(() => { io.disconnect(); $$('.short video', root).forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); }); });
+  onLeave(() => { io.disconnect(); $$('.short', root).forEach(s => { s._g?.forEach(h => h?.detach()); s._g = null; }); $$('.short video', root).forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); }); });
   root.onclick = async e => {
     const sec = e.target.closest('.short'); if (!sec) return;
     const vid = sec.querySelector('video'), id = sec.dataset.id;
@@ -613,7 +709,7 @@ function bindShorts() {
     }
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
     const v = sec._v || W.shorts.find(x => x.id === id);
-    if (a === 'like') { try { const r = await api(`/videos/${id}/vote`, { method: 'POST', body: { v: v.myVote === 1 ? 0 : 1 } }); v.myVote = r.myVote; const b = sec.querySelector('[data-a="like"]'); b.classList.toggle('on', r.myVote === 1); b.innerHTML = (r.myVote === 1 ? icf('like') : ic('like')) + `<small>${num(r.likes)}</small>`; } catch (er) { toast(er.message); } }
+    if (a === 'like') { try { const r = await api(`/videos/${id}/vote`, { method: 'POST', body: { v: v.myVote === 1 ? 0 : 1 } }); v.myVote = r.myVote; const b = sec.querySelector('[data-a="like"]'); b.classList.toggle('on', r.myVote === 1); b.querySelector('.sic').innerHTML = r.myVote === 1 ? icf('like') : ic('like'); b.querySelector('small').textContent = num(r.likes); } catch (er) { toast(er.message); } }
     if (a === 'share') shareDialog({ id }, null);
     if (a === 'save') saveDialog(id);
     if (a === 'comments') {
@@ -950,7 +1046,7 @@ let routing = 0;
 async function route() {
   const my = ++routing;
   cleanupFns.splice(0).forEach(fn => { try { fn(); } catch (e) {} });
-  $$('.pop').forEach(x => x.remove());
+  $$('.pop').forEach(x => x._close ? x._close() : x.remove());
   if ($('#dlg').open) $('#dlg').close();
   document.body.classList.remove('navopen', 'searching');
   const p = location.pathname, q = new URLSearchParams(location.search), app = $('#app');
