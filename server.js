@@ -62,7 +62,10 @@ const K = {
   video: id => `videos/${id}/video`,
   thumb: id => `videos/${id}/thumb.jpg`,
   meta: id => `meta/videos/${id}.json`,
-  members: 'meta/members.json'
+  members: 'meta/members.json',
+  user: key => `meta/users/${key}.json`,
+  comments: id => `meta/comments/${id}.json`,
+  captions: id => `meta/captions/${id}.json`
 };
 const fs = require('fs');
 const fsp = fs.promises;
@@ -249,6 +252,8 @@ async function capacity(used) {
 
 /* ---------- 状態（メモリ上のキャッシュ。正本はR2） ---------- */
 const videos = new Map();      // id -> meta
+const users = new Map();       // チャンネルキー -> ユーザー（登録・履歴・再生リスト・通知）
+const commentCache = new Map(); // 動画id -> コメント配列（必要になったら読む）
 let members = new Set();       // 許可メール
 const pending = new Map();     // id -> { email, size, type, uploadId, partSize, parts, expires }
 let usage = { bytes: 0, at: 0 };
@@ -262,8 +267,13 @@ async function loadState() {
     const v = await getJSON(o.key);
     if (v?.id) videos.set(v.id, v);
   }
+  for (const o of await store.list('meta/users/')) {
+    if (!o.key.endsWith('.json')) continue;
+    const u = await getJSON(o.key);
+    if (u?.email) { u.key = keyOf(u.email); users.set(u.key, u); }
+  }
   await refreshUsage(true);
-  console.log(`読み込み完了: 動画${videos.size}本 / メンバー${members.size}人`);
+  console.log(`読み込み完了: 動画${videos.size}本 / チャンネル${users.size}個 / メンバー${members.size}人`);
 }
 const saveMembers = () => putJSON(K.members, { emails: [...members].sort() });
 
@@ -339,7 +349,8 @@ app.use((req, res, next) => {
   res.set('X-Frame-Options', 'DENY');
   next();
 });
-app.use(express.json({ limit: '50kb' }));
+const smallJson = express.json({ limit: '50kb' });
+app.use((req, res, next) => req.path.endsWith('/captions') ? next() : smallJson(req, res, next)); // 字幕だけは大きめを許す
 
 const page = (title, body) => `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="stylesheet" href="/app.css"></head><body class="center"><div class="box">${body}</div></body></html>`;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -439,16 +450,16 @@ app.post('/auth/logout', (req, res) => {
 
 if (store.mount) store.mount(app);
 
-/* ---------- 画面 ---------- */
+/* ---------- 画面（1ページのアプリ。/api 以外は全部 index.html） ---------- */
 app.get('/app.css', (req, res) => res.sendFile(path.join(__dirname, 'public', 'app.css')));
-app.get(['/', '/watch/:id', '/upload', '/members'], (req, res) => {
-  if (!sessionUser(req)) return res.redirect('/login');
-  res.set('Cache-Control', 'no-store');
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
 app.get('/app.js', (req, res) => {
   if (!sessionUser(req)) return res.status(401).end();
   res.sendFile(path.join(__dirname, 'public', 'app.js'));
+});
+app.get(/^\/(?:$|watch\/|shorts|channel\/|feed\/|playlist\/|results|studio|upload|members|you)/, (req, res) => {
+  if (!sessionUser(req)) return res.redirect('/login');
+  res.set('Cache-Control', 'no-store');
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
 /* ---------- API ---------- */
@@ -463,41 +474,473 @@ api.use((req, res, next) => {
   }
   const u = sessionUser(req);
   if (!u) return res.status(401).json({ error: 'ログインしてね' });
-  req.user = u; req.admin = isAdmin(u.email);
+  req.user = u; req.admin = isAdmin(u.email); req.me = userDoc(u);
   next();
 });
 const wrap = fn => (req, res) => fn(req, res).catch(e => { console.error(e); res.status(500).json({ error: 'サーバーでエラーが起きた' }); });
 const text = (v, max) => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, max);
 const canEdit = (req, v) => req.admin || v.by.email === req.user.email;
+const VIS = ['public', 'unlisted', 'private'];
+const vis = v => v.visibility || 'public';
+const canSee = (req, v) => vis(v) !== 'private' || canEdit(req, v);
+const listed = v => vis(v) === 'public';
+const rid = (n = 10) => crypto.randomBytes(n).toString('base64url').slice(0, n);
+const today = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); // 日本時間の日付
+const bool = v => v === true || v === 1 || v === '1';
 
+/* ---------- ユーザー / チャンネル ---------- */
+function keyOf(email) { return hmac(email).slice(0, 10); }
+const dirty = new Set();
+const touch = d => dirty.add(d.key);
+function userDoc(u) {
+  const key = keyOf(u.email);
+  let d = users.get(key);
+  if (!d) {
+    d = { key, email: u.email, name: u.name, picture: u.picture || '', channelName: '', desc: '', color: '', createdAt: new Date().toISOString(),
+      subs: [], history: [], historyPaused: false, playlists: [], wl: [], notifs: [] };
+    users.set(key, d); touch(d);
+  } else if (d.name !== u.name || (u.picture && d.picture !== u.picture)) { d.name = u.name; if (u.picture) d.picture = u.picture; touch(d); }
+  return d;
+}
+async function flushUsers() {
+  for (const k of [...dirty]) {
+    dirty.delete(k);
+    const d = users.get(k);
+    if (d) await putJSON(K.user(k), d).catch(e => { console.error('保存失敗', e.message); dirty.add(k); });
+  }
+}
+setInterval(flushUsers, 3000).unref();
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { flushUsers().finally(() => process.exit(0)); });
+
+const subCount = key => { let n = 0; for (const u of users.values()) if (u.subs.includes(key)) n++; return n; };
+function chan(key) {
+  const d = users.get(key);
+  if (!d) return { key, name: '退会したユーザー', picture: '', color: '' };
+  return { key, name: d.channelName || d.name, picture: d.picture, color: d.color || '' };
+}
+const chanOfVideo = v => chan(keyOf(v.by.email));
+function notify(toKey, n) {
+  const d = users.get(toKey);
+  if (!d) return;
+  d.notifs.unshift({ id: rid(8), at: new Date().toISOString(), read: false, ...n });
+  d.notifs = d.notifs.slice(0, 100); touch(d);
+}
+function notifySubscribers(me, v) {
+  for (const u of users.values()) if (u.subs.includes(me.key) && u.key !== me.key) notify(u.key, { type: 'video', actor: me.key, vid: v.id });
+}
+
+/* ---------- 動画を画面用に整える ---------- */
+const likesOf = v => Object.values(v.votes || {}).filter(x => x === 1).length;
+const dislikesOf = v => Object.values(v.votes || {}).filter(x => x === -1).length;
+function resumeOf(me, v) {
+  const h = me.history.find(x => x.id === v.id);
+  if (!h || !v.duration) return null;
+  return { t: h.t, frac: Math.min(1, h.t / v.duration) };
+}
 async function pub(v, req, withVideo) {
+  const r = resumeOf(req.me, v);
   const o = {
     id: v.id, title: v.title, desc: v.desc, createdAt: v.createdAt, duration: v.duration || 0,
-    size: v.size, views: v.views || 0,
-    by: { name: v.by.name, picture: v.by.picture, key: hmac(v.by.email).slice(0, 10) },
+    size: v.size, views: v.views || 0, likes: likesOf(v), comments: v.commentCount || 0,
+    visibility: vis(v), short: !!v.short,
+    by: chanOfVideo(v),
     mine: v.by.email === req.user.email,
+    progress: r ? r.frac : 0,
     thumb: v.hasThumb ? await signGet(K.thumb(v.id), 'image/jpeg') : null
   };
   if (withVideo) o.src = await signGet(K.video(v.id), v.type);
   return o;
 }
+const pubAll = (list, req) => Promise.all(list.map(v => pub(v, req)));
 
+// 急上昇：この7日の再生数（新しい日ほど重く）
+function trendScore(v) {
+  let s = 0; const now = Date.now();
+  for (const [d, n] of Object.entries(v.days || {})) {
+    const age = (now - new Date(d + 'T00:00:00+09:00')) / 864e5;
+    if (age < 7) s += n * (1 - age / 8);
+  }
+  return s + (now - new Date(v.createdAt) < 2 * 864e5 ? 1 : 0);
+}
+function search(list, q) {
+  const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
+  if (!words.length) return list.map(v => ({ v, score: 0 }));
+  return list.map(v => {
+    const title = v.title.toLowerCase(), all = [title, (v.desc || '').toLowerCase(), chanOfVideo(v).name.toLowerCase()].join('\n');
+    if (!words.every(w => all.includes(w))) return null;
+    return { v, score: words.reduce((a, w) => a + (title.includes(w) ? 3 : 1), 0) };
+  }).filter(Boolean);
+}
+function sortVideos(list, sort) {
+  if (sort === 'popular') return list.sort((a, b) => (b.views || 0) - (a.views || 0));
+  if (sort === 'trending') return list.sort((a, b) => trendScore(b) - trendScore(a));
+  if (sort === 'old') return list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/* ---------- 自分 ---------- */
 api.get('/me', wrap(async (req, res) => {
   const used = await refreshUsage();
   const limit = await capacity(used);
-  res.json({ user: req.user, admin: req.admin, site: SITE_NAME, preview: LOCAL && !!PREVIEW_PASSWORD, auth: TAILSCALE ? 'tailscale' : 'login', usage: { used, limit }, maxUpload: MAX_UPLOAD });
+  const me = req.me;
+  res.json({
+    user: req.user, admin: req.admin, site: SITE_NAME, preview: LOCAL && !!PREVIEW_PASSWORD, auth: TAILSCALE ? 'tailscale' : 'login',
+    usage: { used, limit }, maxUpload: MAX_UPLOAD,
+    channel: { ...chan(me.key), desc: me.desc, subscribers: subCount(me.key) },
+    subs: me.subs.map(chan), unread: me.notifs.filter(n => !n.read).length, historyPaused: me.historyPaused
+  });
 }));
 
+/* ---------- 動画の一覧・検索 ---------- */
 api.get('/videos', wrap(async (req, res) => {
-  const list = [...videos.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  res.json({ videos: await Promise.all(list.map(v => pub(v, req))) });
+  let list = [...videos.values()].filter(listed);
+  if (req.query.type === 'short') list = list.filter(v => v.short);
+  if (req.query.type === 'long') list = list.filter(v => !v.short);
+  if (req.query.feed === 'subs') list = list.filter(v => req.me.subs.includes(keyOf(v.by.email)));
+  if (req.query.exclude) list = list.filter(v => v.id !== req.query.exclude);
+  list = sortVideos(list, req.query.sort);
+  res.json({ videos: await pubAll(list.slice(0, 300), req) });
 }));
 
+api.get('/search', wrap(async (req, res) => {
+  const q = text(req.query.q, 100);
+  let hits = search([...videos.values()].filter(listed), q);
+  if (req.query.type === 'short') hits = hits.filter(h => h.v.short);
+  const sort = req.query.sort || 'relevance';
+  if (sort === 'relevance') hits.sort((a, b) => b.score - a.score || (b.v.views || 0) - (a.v.views || 0));
+  else { const s2 = sortVideos(hits.map(h => h.v), sort); hits = s2.map(v => ({ v })); }
+  const ql = q.toLowerCase();
+  const channels = ql ? [...users.values()].filter(u => (u.channelName || u.name).toLowerCase().includes(ql))
+    .map(u => ({ ...chan(u.key), subscribers: subCount(u.key), videos: [...videos.values()].filter(v => listed(v) && keyOf(v.by.email) === u.key).length })).slice(0, 5) : [];
+  res.json({ q, channels, videos: await pubAll(hits.slice(0, 100).map(h => h.v), req) });
+}));
+
+/* ---------- 1本の動画 ---------- */
 api.get('/videos/:id', wrap(async (req, res) => {
   const v = videos.get(req.params.id);
+  if (!v || !canSee(req, v)) return res.status(404).json({ error: '動画が見つからない（消されたか、非公開かも）' });
+  if (req.query.view === '1') {
+    v.views = (v.views || 0) + 1;
+    const d = today(); v.days = v.days || {}; v.days[d] = (v.days[d] || 0) + 1;
+    for (const k of Object.keys(v.days)) if (new Date(k) < new Date(Date.now() - 31 * 864e5)) delete v.days[k];
+    putJSON(K.meta(v.id), v).catch(() => {});
+  }
+  const me = req.me, ck = keyOf(v.by.email), r = resumeOf(me, v);
+  // 次の動画：同じチャンネル → 人気 → 新しい順
+  const others = [...videos.values()].filter(x => listed(x) && x.id !== v.id && !x.short);
+  const related = [...others.filter(x => keyOf(x.by.email) === ck), ...sortVideos(others.filter(x => keyOf(x.by.email) !== ck), 'popular')].slice(0, 20);
+  res.json({
+    video: {
+      ...(await pub(v, req, true)), canEdit: canEdit(req, v),
+      myVote: (v.votes || {})[req.user.email] || 0,
+      channel: { ...chan(ck), subscribers: subCount(ck), subscribed: me.subs.includes(ck), self: ck === me.key },
+      inWL: me.wl.includes(v.id), resume: r && r.frac < 0.95 ? r.t : 0,
+      captions: !!v.hasCaptions
+    },
+    related: await pubAll(related, req)
+  });
+}));
+
+api.post('/videos/:id/vote', wrap(async (req, res) => {
+  const v = videos.get(req.params.id);
+  if (!v || !canSee(req, v)) return res.status(404).json({ error: '動画が見つからない' });
+  const x = Number(req.body.v);
+  v.votes = v.votes || {};
+  if (x === 1 || x === -1) v.votes[req.user.email] = x; else delete v.votes[req.user.email];
+  await putJSON(K.meta(v.id), v);
+  res.json({ likes: likesOf(v), myVote: v.votes[req.user.email] || 0 });
+}));
+
+// 再生位置：履歴と「続きから再生」に使う
+api.post('/videos/:id/progress', wrap(async (req, res) => {
+  const v = videos.get(req.params.id), me = req.me;
+  if (!v || !canSee(req, v)) return res.status(404).json({ error: '動画が見つからない' });
+  if (me.historyPaused) return res.json({ ok: true, paused: true });
+  const t = Math.max(0, Math.min(Number(req.body.t) || 0, v.duration || 1e9));
+  me.history = [{ id: v.id, at: new Date().toISOString(), t }, ...me.history.filter(h => h.id !== v.id)].slice(0, 300);
+  touch(me);
+  res.json({ ok: true });
+}));
+
+api.patch('/videos/:id', wrap(async (req, res) => {
+  const v = videos.get(req.params.id);
   if (!v) return res.status(404).json({ error: '動画が見つからない' });
-  if (req.query.view === '1') { v.views = (v.views || 0) + 1; putJSON(K.meta(v.id), v).catch(() => {}); }
-  res.json({ video: { ...(await pub(v, req, true)), canEdit: canEdit(req, v) } });
+  if (!canEdit(req, v)) return res.status(403).json({ error: '自分の動画だけ編集できるよ' });
+  const was = vis(v);
+  if ('title' in req.body) v.title = text(req.body.title, 100) || '無題';
+  if ('desc' in req.body) v.desc = text(req.body.desc, 5000);
+  if (VIS.includes(req.body.visibility)) v.visibility = req.body.visibility;
+  const announce = was !== 'public' && vis(v) === 'public' && !v.announced;
+  if (announce) v.announced = true;
+  await putJSON(K.meta(v.id), v);
+  if (announce) notifySubscribers(users.get(keyOf(v.by.email)) || req.me, v);
+  res.json({ video: await pub(v, req) });
+}));
+
+api.delete('/videos/:id', wrap(async (req, res) => {
+  const v = videos.get(req.params.id);
+  if (!v) return res.status(404).json({ error: '動画が見つからない' });
+  if (!canEdit(req, v)) return res.status(403).json({ error: '自分の動画だけ消せるよ' });
+  await del(K.meta(v.id)); await del(K.video(v.id)); await del(K.thumb(v.id)); await del(K.comments(v.id)); await del(K.captions(v.id));
+  videos.delete(v.id); commentCache.delete(v.id); usage.at = 0;
+  res.json({ ok: true });
+}));
+
+// 自分で選んだサムネ
+api.post('/videos/:id/thumb', wrap(async (req, res) => {
+  const v = videos.get(req.params.id);
+  if (!v || !canEdit(req, v)) return res.status(403).json({ error: '自分の動画だけ変えられるよ' });
+  if (req.body.done) {
+    const th = await head(K.thumb(v.id));
+    if (!th || th.size > 2 * MIB) { await del(K.thumb(v.id)); return res.status(400).json({ error: '画像が大きすぎる（2MBまで）' }); }
+    v.hasThumb = true; await putJSON(K.meta(v.id), v);
+    return res.json({ video: await pub(v, req) });
+  }
+  res.json({ url: await signPut(K.thumb(v.id), 'image/jpeg') });
+}));
+
+// 字幕（.srt でも .vtt でもOK。中で WebVTT に直す）
+function toVtt(src) {
+  let t = String(src).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+  if (!t.startsWith('WEBVTT')) t = 'WEBVTT\n\n' + t.replace(/(\d\d:\d\d:\d\d),(\d\d\d)/g, '$1.$2').replace(/^\d+\n(?=\d\d:\d\d)/gm, '');
+  return t + '\n';
+}
+api.put('/videos/:id/captions', express.json({ limit: '600kb' }), wrap(async (req, res) => {
+  const v = videos.get(req.params.id);
+  if (!v || !canEdit(req, v)) return res.status(403).json({ error: '自分の動画だけ変えられるよ' });
+  const vtt = toVtt(text(req.body.text, 500000));
+  if (!/-->/.test(vtt)) return res.status(400).json({ error: '字幕ファイルの形が読めなかった（.srt か .vtt を選んでね）' });
+  await putJSON(K.captions(v.id), { vtt }); v.hasCaptions = true; await putJSON(K.meta(v.id), v);
+  res.json({ ok: true });
+}));
+api.delete('/videos/:id/captions', wrap(async (req, res) => {
+  const v = videos.get(req.params.id);
+  if (!v || !canEdit(req, v)) return res.status(403).json({ error: '自分の動画だけ変えられるよ' });
+  await del(K.captions(v.id)); v.hasCaptions = false; await putJSON(K.meta(v.id), v);
+  res.json({ ok: true });
+}));
+api.get('/videos/:id/captions.vtt', wrap(async (req, res) => {
+  const v = videos.get(req.params.id);
+  if (!v || !canSee(req, v) || !v.hasCaptions) return res.status(404).end();
+  const c = await getJSON(K.captions(v.id));
+  res.type('text/vtt').send(c?.vtt || 'WEBVTT\n');
+}));
+
+/* ---------- コメント ---------- */
+async function commentsOf(id) {
+  if (!commentCache.has(id)) commentCache.set(id, (await getJSON(K.comments(id)))?.list || []);
+  return commentCache.get(id);
+}
+const saveComments = (id, list) => putJSON(K.comments(id), { list });
+function pubComment(c, req, v) {
+  const owner = v.by.email === req.user.email;
+  return {
+    id: c.id, parent: c.parent || null, text: c.text, at: c.at, by: chan(c.key),
+    likes: Object.keys(c.likes || {}).length, liked: !!(c.likes || {})[req.user.email],
+    pinned: !!c.pinned, hearted: !!c.hearted, byCreator: c.key === keyOf(v.by.email),
+    mine: c.key === req.me.key, canDelete: c.key === req.me.key || owner || req.admin, canModerate: owner
+  };
+}
+api.get('/videos/:id/comments', wrap(async (req, res) => {
+  const v = videos.get(req.params.id);
+  if (!v || !canSee(req, v)) return res.status(404).json({ error: '動画が見つからない' });
+  const all = await commentsOf(v.id);
+  const top = all.filter(c => !c.parent);
+  const score = c => Object.keys(c.likes || {}).length * 2 + all.filter(r => r.parent === c.id).length + (c.hearted ? 3 : 0);
+  if (req.query.sort === 'new') top.sort((a, b) => b.at.localeCompare(a.at)); else top.sort((a, b) => score(b) - score(a) || b.at.localeCompare(a.at));
+  top.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+  res.json({
+    count: all.length,
+    comments: top.map(c => ({ ...pubComment(c, req, v), replies: all.filter(r => r.parent === c.id).sort((a, b) => a.at.localeCompare(b.at)).map(r => pubComment(r, req, v)) }))
+  });
+}));
+api.post('/videos/:id/comments', wrap(async (req, res) => {
+  const v = videos.get(req.params.id);
+  if (!v || !canSee(req, v)) return res.status(404).json({ error: '動画が見つからない' });
+  const body = text(req.body.text, 2000);
+  if (!body) return res.status(400).json({ error: 'コメントが空っぽ' });
+  const all = await commentsOf(v.id);
+  let parent = null;
+  if (req.body.parent) {
+    const p = all.find(c => c.id === req.body.parent);
+    if (!p) return res.status(404).json({ error: '返信先のコメントが見つからない' });
+    parent = p.parent || p.id; // 返信への返信も同じスレッドにまとめる
+    const target = p.key;
+    if (target !== req.me.key) notify(target, { type: 'reply', actor: req.me.key, vid: v.id, text: body.slice(0, 80) });
+  }
+  const c = { id: rid(10), key: req.me.key, text: body, at: new Date().toISOString(), parent, likes: {} };
+  all.push(c); await saveComments(v.id, all);
+  v.commentCount = all.length; putJSON(K.meta(v.id), v).catch(() => {});
+  const ownerKey = keyOf(v.by.email);
+  if (ownerKey !== req.me.key && !(parent && all.find(x => x.id === parent)?.key === ownerKey)) notify(ownerKey, { type: 'comment', actor: req.me.key, vid: v.id, text: body.slice(0, 80) });
+  res.json({ comment: { ...pubComment(c, req, v), replies: [] } });
+}));
+api.post('/videos/:id/comments/:cid', wrap(async (req, res) => {
+  const v = videos.get(req.params.id);
+  if (!v || !canSee(req, v)) return res.status(404).json({ error: '動画が見つからない' });
+  const all = await commentsOf(v.id), c = all.find(x => x.id === req.params.cid);
+  if (!c) return res.status(404).json({ error: 'コメントが見つからない' });
+  const owner = v.by.email === req.user.email, on = bool(req.body.on);
+  if (req.body.action === 'like') { c.likes = c.likes || {}; if (on) c.likes[req.user.email] = 1; else delete c.likes[req.user.email]; }
+  else if (req.body.action === 'pin') { if (!owner || c.parent) return res.status(403).json({ error: '投稿者だけが固定できる' }); all.forEach(x => { x.pinned = false; }); c.pinned = on; }
+  else if (req.body.action === 'heart') { if (!owner) return res.status(403).json({ error: '投稿者だけ' }); c.hearted = on; if (on && c.key !== req.me.key) notify(c.key, { type: 'heart', actor: req.me.key, vid: v.id, text: c.text.slice(0, 80) }); }
+  else return res.status(400).json({ error: '不正な操作' });
+  await saveComments(v.id, all);
+  res.json({ comment: pubComment(c, req, v) });
+}));
+api.delete('/videos/:id/comments/:cid', wrap(async (req, res) => {
+  const v = videos.get(req.params.id);
+  if (!v) return res.status(404).json({ error: '動画が見つからない' });
+  const all = await commentsOf(v.id), c = all.find(x => x.id === req.params.cid);
+  if (!c) return res.status(404).json({ error: 'コメントが見つからない' });
+  if (!(c.key === req.me.key || v.by.email === req.user.email || req.admin)) return res.status(403).json({ error: '消せるのは自分のコメントだけ' });
+  const left = all.filter(x => x.id !== c.id && x.parent !== c.id);
+  commentCache.set(v.id, left); await saveComments(v.id, left);
+  v.commentCount = left.length; putJSON(K.meta(v.id), v).catch(() => {});
+  res.json({ ok: true, count: left.length });
+}));
+
+/* ---------- チャンネル・登録 ---------- */
+api.get('/channels/:key', wrap(async (req, res) => {
+  const d = users.get(req.params.key);
+  if (!d) return res.status(404).json({ error: 'チャンネルが見つからない' });
+  const self = d.key === req.me.key;
+  const mineAll = [...videos.values()].filter(v => keyOf(v.by.email) === d.key && (self ? true : listed(v)));
+  const sorted = sortVideos(mineAll, req.query.sort === 'popular' ? 'popular' : req.query.sort === 'old' ? 'old' : 'new');
+  const lists = d.playlists.filter(p => self || p.vis === 'public');
+  res.json({
+    channel: { ...chan(d.key), desc: d.desc, subscribers: subCount(d.key), subscribed: req.me.subs.includes(d.key), self, since: d.createdAt,
+      totalViews: mineAll.reduce((a, v) => a + (v.views || 0), 0), videoCount: mineAll.filter(listed).length },
+    videos: await pubAll(sorted.filter(v => !v.short), req),
+    shorts: await pubAll(sorted.filter(v => v.short), req),
+    playlists: await Promise.all(lists.map(p => pubPlaylist(p, d, req)))
+  });
+}));
+api.patch('/channel', wrap(async (req, res) => {
+  const me = req.me;
+  if ('name' in req.body) me.channelName = text(req.body.name, 40);
+  if ('desc' in req.body) me.desc = text(req.body.desc, 1000);
+  if ('color' in req.body) me.color = /^#[0-9a-f]{6}$/i.test(req.body.color) ? req.body.color : '';
+  touch(me);
+  res.json({ channel: { ...chan(me.key), desc: me.desc } });
+}));
+api.post('/channels/:key/subscribe', wrap(async (req, res) => {
+  const k = req.params.key, me = req.me;
+  if (!users.has(k)) return res.status(404).json({ error: 'チャンネルが見つからない' });
+  if (k === me.key) return res.status(400).json({ error: '自分のチャンネルは登録できない' });
+  const on = bool(req.body.on);
+  me.subs = me.subs.filter(x => x !== k);
+  if (on) { me.subs.unshift(k); notify(k, { type: 'sub', actor: me.key }); }
+  touch(me);
+  res.json({ subscribed: on, subscribers: subCount(k), subs: me.subs.map(chan) });
+}));
+
+/* ---------- 履歴 ---------- */
+api.get('/history', wrap(async (req, res) => {
+  const items = req.me.history.map(h => ({ h, v: videos.get(h.id) })).filter(x => x.v && canSee(req, x.v));
+  res.json({ paused: req.me.historyPaused, items: await Promise.all(items.slice(0, 200).map(async x => ({ at: x.h.at, video: await pub(x.v, req) }))) });
+}));
+api.delete('/history', wrap(async (req, res) => { req.me.history = []; touch(req.me); res.json({ ok: true }); }));
+api.delete('/history/:id', wrap(async (req, res) => { req.me.history = req.me.history.filter(h => h.id !== req.params.id); touch(req.me); res.json({ ok: true }); }));
+api.post('/history/pause', wrap(async (req, res) => { req.me.historyPaused = bool(req.body.on); touch(req.me); res.json({ paused: req.me.historyPaused }); }));
+
+/* ---------- 後で見る・再生リスト ---------- */
+function findPlaylist(pid) {
+  for (const u of users.values()) { const p = u.playlists.find(x => x.id === pid); if (p) return { p, owner: u }; }
+  return null;
+}
+async function pubPlaylist(p, owner, req) {
+  const vs = p.items.map(id => videos.get(id)).filter(v => v && canSee(req, v) && (vis(v) !== 'private' || owner.key === req.me.key));
+  return { id: p.id, name: p.name, vis: p.vis, count: vs.length, updatedAt: p.updatedAt, owner: chan(owner.key), mine: owner.key === req.me.key,
+    thumb: vs[0]?.hasThumb ? await signGet(K.thumb(vs[0].id), 'image/jpeg') : null, first: vs[0]?.id || null };
+}
+api.post('/wl/:id', wrap(async (req, res) => {
+  const me = req.me, id = req.params.id;
+  if (!videos.has(id)) return res.status(404).json({ error: '動画が見つからない' });
+  me.wl = me.wl.filter(x => x !== id); if (bool(req.body.on)) me.wl.unshift(id);
+  touch(me); res.json({ inWL: me.wl.includes(id) });
+}));
+api.get('/playlists', wrap(async (req, res) => {
+  const me = req.me, vid = req.query.video;
+  res.json({
+    wl: { count: me.wl.filter(id => videos.has(id)).length, has: vid ? me.wl.includes(vid) : false },
+    liked: [...videos.values()].filter(v => (v.votes || {})[req.user.email] === 1 && canSee(req, v)).length,
+    playlists: await Promise.all(me.playlists.map(async p => ({ ...(await pubPlaylist(p, me, req)), has: vid ? p.items.includes(vid) : false })))
+  });
+}));
+api.post('/playlists', wrap(async (req, res) => {
+  const me = req.me, name = text(req.body.name, 80);
+  if (!name) return res.status(400).json({ error: '名前を入れてね' });
+  if (me.playlists.length >= 200) return res.status(400).json({ error: '再生リストが多すぎる' });
+  const p = { id: rid(12), name, vis: req.body.vis === 'public' ? 'public' : 'private', items: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  if (req.body.video && videos.has(req.body.video)) p.items.push(req.body.video);
+  me.playlists.unshift(p); touch(me);
+  res.json({ playlist: await pubPlaylist(p, me, req) });
+}));
+api.patch('/playlists/:pid', wrap(async (req, res) => {
+  const p = req.me.playlists.find(x => x.id === req.params.pid);
+  if (!p) return res.status(404).json({ error: '再生リストが見つからない' });
+  if ('name' in req.body) p.name = text(req.body.name, 80) || p.name;
+  if ('vis' in req.body) p.vis = req.body.vis === 'public' ? 'public' : 'private';
+  if (Array.isArray(req.body.order)) { const set = new Set(p.items); p.items = req.body.order.filter(id => set.has(id)).concat(p.items.filter(id => !req.body.order.includes(id))); }
+  p.updatedAt = new Date().toISOString(); touch(req.me);
+  res.json({ playlist: await pubPlaylist(p, req.me, req) });
+}));
+api.delete('/playlists/:pid', wrap(async (req, res) => {
+  req.me.playlists = req.me.playlists.filter(x => x.id !== req.params.pid); touch(req.me); res.json({ ok: true });
+}));
+api.post('/playlists/:pid/items', wrap(async (req, res) => {
+  const p = req.me.playlists.find(x => x.id === req.params.pid), id = String(req.body.video || '');
+  if (!p) return res.status(404).json({ error: '再生リストが見つからない' });
+  if (!videos.has(id)) return res.status(404).json({ error: '動画が見つからない' });
+  p.items = p.items.filter(x => x !== id); if (bool(req.body.on)) p.items.push(id);
+  p.updatedAt = new Date().toISOString(); touch(req.me);
+  res.json({ has: p.items.includes(id) });
+}));
+api.get('/playlists/:pid', wrap(async (req, res) => {
+  const me = req.me, pid = req.params.pid;
+  let p, owner = me;
+  if (pid === 'WL') p = { id: 'WL', name: '後で見る', vis: 'private', items: me.wl };
+  else if (pid === 'LL') p = { id: 'LL', name: '高く評価した動画', vis: 'private',
+    items: [...videos.values()].filter(v => (v.votes || {})[req.user.email] === 1).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(v => v.id) };
+  else {
+    const f = findPlaylist(pid);
+    if (!f || (f.p.vis !== 'public' && f.owner.key !== me.key)) return res.status(404).json({ error: '再生リストが見つからない' });
+    p = f.p; owner = f.owner;
+  }
+  const vs = p.items.map(id => videos.get(id)).filter(v => v && canSee(req, v));
+  res.json({ playlist: { id: p.id, name: p.name, vis: p.vis, owner: chan(owner.key), mine: owner.key === me.key, special: pid === 'WL' || pid === 'LL', count: vs.length,
+    views: vs.reduce((a, v) => a + (v.views || 0), 0), updatedAt: p.updatedAt }, videos: await pubAll(vs, req) });
+}));
+
+/* ---------- 登録チャンネル・通知 ---------- */
+api.get('/subscriptions', wrap(async (req, res) => {
+  const me = req.me;
+  const list = sortVideos([...videos.values()].filter(v => listed(v) && me.subs.includes(keyOf(v.by.email))), 'new');
+  res.json({ channels: me.subs.map(k => ({ ...chan(k), subscribers: subCount(k) })), videos: await pubAll(list.slice(0, 200), req) });
+}));
+api.get('/notifications', wrap(async (req, res) => {
+  const out = [];
+  for (const n of req.me.notifs) {
+    const v = n.vid ? videos.get(n.vid) : null;
+    if (n.vid && (!v || !canSee(req, v))) continue;
+    out.push({ id: n.id, type: n.type, at: n.at, read: n.read, text: n.text || '', actor: n.actor ? chan(n.actor) : null,
+      video: v ? { id: v.id, title: v.title, thumb: v.hasThumb ? await signGet(K.thumb(v.id), 'image/jpeg') : null } : null });
+  }
+  res.json({ notifications: out });
+}));
+api.post('/notifications/read', wrap(async (req, res) => { req.me.notifs.forEach(n => { n.read = true; }); touch(req.me); res.json({ ok: true }); }));
+
+/* ---------- スタジオ（自分の動画の数字） ---------- */
+api.get('/studio', wrap(async (req, res) => {
+  const mine = sortVideos([...videos.values()].filter(v => keyOf(v.by.email) === req.me.key), 'new');
+  const rows = await Promise.all(mine.map(async v => ({ ...(await pub(v, req)), dislikes: dislikesOf(v), captions: !!v.hasCaptions,
+    week: Object.entries(v.days || {}).filter(([d]) => new Date(d) > new Date(Date.now() - 7 * 864e5)).reduce((a, [, n]) => a + n, 0) })));
+  res.json({
+    channel: { ...chan(req.me.key), desc: req.me.desc, subscribers: subCount(req.me.key) },
+    totals: { videos: rows.length, views: rows.reduce((a, r) => a + r.views, 0), likes: rows.reduce((a, r) => a + r.likes, 0), comments: rows.reduce((a, r) => a + r.comments, 0), week: rows.reduce((a, r) => a + r.week, 0) },
+    videos: rows
+  });
 }));
 
 const gb = b => b >= 1024 ** 3 ? (b / 1024 ** 3).toFixed(1) + 'GB' : Math.round(b / MIB) + 'MB';
@@ -547,35 +990,21 @@ api.post('/uploads/:id/complete', wrap(async (req, res) => {
   if (!h || h.size !== p.size) return fail('ファイルサイズがおかしい');
   const th = await head(K.thumb(id));
   if (th && th.size > 2 * MIB) await del(K.thumb(id));
+  const duration = Math.max(0, Math.round(Number(req.body.duration) || 0));
+  const w = Math.max(0, Number(req.body.width) || 0), hgt = Math.max(0, Number(req.body.height) || 0);
   const v = {
     id, title: text(req.body.title, 100) || '無題', desc: text(req.body.desc, 5000),
     by: { email: req.user.email, name: req.user.name, picture: req.user.picture },
-    createdAt: new Date().toISOString(), size: h.size, type: p.type,
-    duration: Math.max(0, Math.round(Number(req.body.duration) || 0)),
-    hasThumb: !!th && th.size <= 2 * MIB, views: 0, store: LOCAL ? 'local' : 'r2'
+    createdAt: new Date().toISOString(), size: h.size, type: p.type, duration, width: w, height: hgt,
+    short: duration > 0 && duration <= 60 && hgt > w,
+    visibility: VIS.includes(req.body.visibility) ? req.body.visibility : 'public',
+    hasThumb: !!th && th.size <= 2 * MIB, views: 0, days: {}, votes: {}, commentCount: 0, store: LOCAL ? 'local' : 'r2'
   };
+  v.announced = v.visibility === 'public';
   await putJSON(K.meta(id), v);
   videos.set(id, v); pending.delete(id); usage.at = 0;
+  if (v.visibility === 'public') notifySubscribers(req.me, v);
   res.json({ video: await pub(v, req) });
-}));
-
-api.patch('/videos/:id', wrap(async (req, res) => {
-  const v = videos.get(req.params.id);
-  if (!v) return res.status(404).json({ error: '動画が見つからない' });
-  if (!canEdit(req, v)) return res.status(403).json({ error: '自分の動画だけ編集できるよ' });
-  if ('title' in req.body) v.title = text(req.body.title, 100) || '無題';
-  if ('desc' in req.body) v.desc = text(req.body.desc, 5000);
-  await putJSON(K.meta(v.id), v);
-  res.json({ video: await pub(v, req) });
-}));
-
-api.delete('/videos/:id', wrap(async (req, res) => {
-  const v = videos.get(req.params.id);
-  if (!v) return res.status(404).json({ error: '動画が見つからない' });
-  if (!canEdit(req, v)) return res.status(403).json({ error: '自分の動画だけ消せるよ' });
-  await del(K.meta(v.id)); await del(K.video(v.id)); await del(K.thumb(v.id));
-  videos.delete(v.id); usage.at = 0;
-  res.json({ ok: true });
 }));
 
 const adminOnly = (req, res, next) => req.admin ? next() : res.status(403).json({ error: '管理者だけ使えるよ' });
