@@ -399,7 +399,6 @@ body.center{min-height:100svh;display:grid;place-items:center;padding:16px}
  .bottomnav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;z-index:30;height:calc(var(--bnav) + env(safe-area-inset-bottom,0px));padding-bottom:env(safe-area-inset-bottom,0px);background:var(--bg);border-top:1px solid var(--line)}
  .bottomnav a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10px}
  .bottomnav a .ic{width:24px;height:24px}
- .bottomnav a.on{font-weight:700}
  .bottomnav .plusbtn .ic{width:36px;height:36px;padding:6px;border:1.5px solid var(--ink);border-radius:50%}
  #main{padding:0 12px 24px}
  #main.flush{padding:0 0 24px}
@@ -468,16 +467,6 @@ body.center{min-height:100svh;display:grid;place-items:center;padding:16px}
 .gbi .ic{width:22px;height:22px}
 .gbi.on{color:#7cc4ff}
 .gtime{font-size:13px;font-variant-numeric:tabular-nums;padding:0 10px 0 4px;white-space:nowrap}
-.seek{pointer-events:auto;position:relative;height:22px;cursor:pointer;touch-action:none;margin:0 6px}
-.seek i{position:absolute;left:0;top:9px;height:4px;border-radius:2px}
-.seek .sbuf{right:0;background:rgba(255,255,255,.28)}
-.seek .sbuf::after{content:"";position:absolute;inset:0;width:calc(var(--b,0)*100%);background:rgba(255,255,255,.35);border-radius:2px}
-.seek .sfill{width:calc(var(--p,0)*100%);background:#fff;box-shadow:0 0 4px rgba(0,0,0,.4)}
-.seek .sknob{left:calc(var(--p,0)*100% - 7px);top:4px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.5);transition:transform .12s}
-.seek.drag .sknob{left:calc(var(--p,0)*100% - 20px);top:-3px;width:40px;height:28px;border-radius:14px;background:transparent}
-.seek.drag i:not(.sknob){top:8px;height:6px}
-.dropping>*{opacity:var(--q,1)}
-.menu,.npanel,.pop{will-change:scale}
 .pflash{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:3;color:#fff;font-weight:700;font-size:15px;background:rgba(0,0,0,.45);padding:8px 14px;border-radius:20px;opacity:0;pointer-events:none}
 .pflash.on{animation:pflash .7s ease-out}
 @keyframes pflash{0%{opacity:1}70%{opacity:1}100%{opacity:0}}
@@ -489,3 +478,154 @@ body.center{min-height:100svh;display:grid;place-items:center;padding:16px}
 .sact.on .sic{color:var(--blue)}
 @media(max-width:700px){.sact .sic{background:rgba(0,0,0,.35);color:#fff}.gtime{font-size:12px}.gb.big{width:64px;height:64px;margin:-32px 0 0 -32px}}
 @media(prefers-reduced-motion:reduce){.pflash.on{animation:none;opacity:0}}
+
+/* =================== デザイン：Appleっぽく（未来的・モダン）、並びはYouTubeのまま ===================
+   色: 明るい灰の地 #f5f5f7 / 夜は黒、文字は真っ黒寄り、透けた灰の面、青はリンク、赤はロゴと再生の印
+   形: 角を大きく丸く、ボタンはぜんぶカプセル、押すと少し縮む
+   背景: うっすら色の光（ガラスに映るもの）を画面の後ろに固定 */
+:root{--bg:light-dark(#f5f5f7,#000000);--ink:light-dark(#1d1d1f,#f5f5f7);--sub:light-dark(#6e6e73,#98989d);--chip:light-dark(rgba(118,118,128,.12),rgba(118,118,128,.24));--chip2:light-dark(rgba(118,118,128,.2),rgba(118,118,128,.34));--line:light-dark(rgba(60,60,67,.12),rgba(84,84,88,.48));--card:light-dark(#ffffff,#1c1c1e);--blue:light-dark(#0071e3,#2997ff);--red:#ff0033;--ease:cubic-bezier(.2,.8,.2,1);--r:18px}
+body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;letter-spacing:-.005em;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:-10vh -10vw;z-index:-1;pointer-events:none;background:radial-gradient(40vw 34vh at 8% 0%,light-dark(rgba(255,0,51,.10),rgba(255,0,51,.22)),transparent 70%),radial-gradient(44vw 40vh at 92% 6%,light-dark(rgba(0,113,227,.11),rgba(41,151,255,.20)),transparent 70%),radial-gradient(50vw 40vh at 55% 105%,light-dark(rgba(175,82,222,.09),rgba(175,82,222,.18)),transparent 70%)}
+h1,h2,h3,h4{letter-spacing:-.02em}
+::selection{background:color-mix(in srgb,var(--blue) 30%,transparent)}
+
+/* ヘッダー */
+header.top{background:color-mix(in srgb,var(--bg) 72%,transparent);gap:14px}
+.logo{font-weight:700;letter-spacing:-.035em;font-size:20px}
+.search input{height:40px;font-size:15px}
+.ibtn{transition:background .2s,transform .25s var(--ease)}
+.ibtn:active,.btn:active,.chip:active,.segb:active,.pb:active,.tbtn:active{transform:scale(.94)}
+.badge-n{background:var(--red);border:2px solid var(--bg);top:2px;right:0}
+
+/* ボタン類はぜんぶカプセル */
+.btn{height:38px;padding:0 18px;border-radius:999px;font-weight:600;letter-spacing:-.01em;transition:background .2s,transform .25s var(--ease),opacity .2s}
+.btn.main{background:var(--ink);color:var(--bg)}
+.btn.danger{background:var(--red)}
+.btn.upl{background:var(--chip)}
+.subbtn.main{background:var(--ink);color:var(--bg)}
+.tbtn,.pb{border-radius:999px;transition:background .2s,transform .25s var(--ease)}
+.seg{border-radius:999px}
+.segb{height:38px}
+.segb+.segb{border-left-color:var(--line)}
+
+/* メニュー・通知・小窓 */
+.menu,.npanel,.pop{border-radius:34px;box-shadow:0 20px 50px rgba(0,0,0,.18),0 0 0 .5px var(--line)}
+.menu{padding:10px;width:320px}
+.menu a,.menu button,.pop button{border-radius:12px;padding:10px 12px;font-weight:500}
+.menu .who{border:0;padding:12px 10px 14px}
+.usagebox{border:0;padding:10px 10px 14px;margin-bottom:4px;border-bottom:.5px solid var(--line)}
+.pop{padding:10px;min-width:220px}
+.npanel{padding:10px;border-radius:30px}
+.np-head{border:0;font-size:17px;padding:12px 12px 8px}
+.nitem{border-radius:14px;padding:10px 12px}
+.nitem .nth{border-radius:10px}
+dialog{border-radius:28px;padding:26px;box-shadow:0 30px 80px rgba(0,0,0,.3),0 0 0 .5px var(--line)}
+dialog h2{font-size:21px}
+.toast{left:50%;transform:translateX(-50%);bottom:calc(28px + var(--bnav) + env(safe-area-inset-bottom,0px));border-radius:999px;padding:12px 20px;background:rgba(28,28,30,.78);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);box-shadow:0 12px 40px rgba(0,0,0,.25),inset 0 0 0 .5px rgba(255,255,255,.18);width:max-content;max-width:calc(100vw - 32px)}
+.toast button{color:#64b5ff}
+
+/* サイドバー */
+.sidenav{padding:10px 12px 24px}
+.sidenav a{height:42px;border-radius:12px;font-weight:500;gap:16px;transition:background .2s}
+.sidenav a.on{background:light-dark(#ffffff,rgba(255,255,255,.1));font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.06),0 0 0 .5px var(--line)}
+.sidenav a.on .ic{color:var(--red)}
+.sidenav hr{border-top:.5px solid var(--line)}
+.sidenav h4{font-size:13px;color:var(--sub);font-weight:600;text-transform:none}
+.layout.full .sidenav,.sidenav{background:transparent}
+@media(max-width:1100px){.sidenav{background:color-mix(in srgb,var(--bg) 82%,transparent)!important;-webkit-backdrop-filter:blur(30px) saturate(1.8);backdrop-filter:blur(30px) saturate(1.8);border-radius:0 24px 24px 0}}
+.layout.full .sidenav{background:color-mix(in srgb,var(--bg) 82%,transparent)!important;-webkit-backdrop-filter:blur(30px) saturate(1.8);backdrop-filter:blur(30px) saturate(1.8);border-radius:0 24px 24px 0}
+.scrim{background:rgba(0,0,0,.28)}
+
+/* 一覧 */
+.chips{background:color-mix(in srgb,var(--bg) 78%,transparent);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);gap:8px;padding-block:12px 14px;margin-inline:-6px;padding-inline:6px;-webkit-mask-image:linear-gradient(#000 80%,transparent);mask-image:linear-gradient(#000 80%,transparent)}
+.chip{border-radius:999px;padding:8px 16px;background:color-mix(in srgb,var(--card) 80%,transparent);box-shadow:0 0 0 .5px var(--line);font-weight:600;transition:background .2s,transform .25s var(--ease)}
+.chip.on{background:var(--ink);color:var(--bg);box-shadow:none}
+.grid{gap:36px 20px}
+.thumb{border-radius:var(--r);background:var(--chip);transition:transform .45s var(--ease),box-shadow .45s var(--ease)}
+.card:hover .thumb,.scard:hover .thumb,.mini:hover .thumb{transform:translateY(-3px);box-shadow:0 16px 34px -10px rgba(0,0,0,.35)}
+.card:hover .thumb img{transform:scale(1.04)}
+.thumb img{transition:transform .6s var(--ease)}
+.tag{background:rgba(0,0,0,.5);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-radius:8px;padding:2px 7px;right:8px;bottom:8px}
+.pbar{height:3px}
+.meta{gap:12px;margin-top:12px}
+.meta h3{font-size:15.5px;font-weight:600;letter-spacing:-.015em}
+.meta p{font-size:13.5px}
+.vb{border-radius:999px;padding:0 8px}
+.shelf{border:0;background:color-mix(in srgb,var(--card) 55%,transparent);border-radius:28px;padding:20px 20px 22px;box-shadow:0 0 0 .5px var(--line)}
+.shelf h2{font-size:21px}
+.sec,.ptitle{letter-spacing:-.025em}
+.ptitle{font-size:32px;font-weight:700}
+.mini .thumb,.plrow .thumb,.stv .thumb{border-radius:12px}
+.empty strong{font-size:22px;letter-spacing:-.02em}
+
+/* 再生画面 */
+.wmain{position:relative}
+.ambient{position:absolute;left:4%;top:calc(20px + 3%);width:92%;aspect-ratio:16/9;z-index:0;filter:blur(56px) saturate(1.4);opacity:.28;transform:scale(1.04);pointer-events:none;border-radius:40px}
+.watch.theater .ambient{display:none}
+.player{border-radius:24px;box-shadow:0 30px 60px -20px rgba(0,0,0,.45),0 0 0 .5px rgba(255,255,255,.06)}
+.watch .player{z-index:1}
+.watch.theater .player{border-radius:0}
+.info h1{font-size:22px;font-weight:700;letter-spacing:-.025em}
+.desc{border-radius:20px;background:color-mix(in srgb,var(--card) 65%,transparent);box-shadow:0 0 0 .5px var(--line);padding:14px 16px}
+.chc{border-radius:12px;background:var(--chip)}
+.plpanel{border-radius:22px;border:0;box-shadow:0 0 0 .5px var(--line);background:color-mix(in srgb,var(--card) 60%,transparent)}
+.plh{background:transparent;border-bottom:.5px solid var(--line)}
+.plrow{border-radius:12px;margin:0 6px}
+.nextup{border-radius:20px;background:rgba(28,28,30,.7);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8)}
+.ch a.creator{border-radius:999px}
+.cform textarea{font-size:15px}
+
+/* ショート */
+.sframe{border-radius:28px;box-shadow:0 30px 60px -20px rgba(0,0,0,.5)}
+.smute{border-radius:999px;background:rgba(0,0,0,.4);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
+
+/* チャンネル・マイページ・再生リスト・スタジオ */
+.banner{border-radius:28px}
+.tabs{border-bottom:.5px solid var(--line)}
+.tabs a{border-bottom-width:2.5px}
+.plhero{border-radius:28px;box-shadow:0 30px 60px -24px color-mix(in srgb,var(--bc) 70%,transparent)}
+.kpi{border:0;border-radius:20px;background:color-mix(in srgb,var(--card) 70%,transparent);box-shadow:0 0 0 .5px var(--line);padding:16px 18px}
+.kpi b{font-size:30px;letter-spacing:-.03em}
+.stbl th,.stbl td{border-bottom:.5px solid var(--line)}
+
+/* 入力欄 */
+.in,textarea,.dev input,.pv input{border:0;background:var(--chip);border-radius:14px;box-shadow:inset 0 0 0 .5px var(--line);transition:box-shadow .2s}
+.in:focus,textarea:focus,.dev input:focus,.pv input:focus{outline:0;box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 35%,transparent),inset 0 0 0 1px var(--blue)}
+.cform textarea{background:none;box-shadow:none;border-radius:0}
+.cform textarea:focus{box-shadow:none}
+.pv input,.dev input{border-radius:999px}
+.drop{border:1.5px dashed var(--chip2);border-radius:28px;background:color-mix(in srgb,var(--card) 50%,transparent);transition:border-color .2s,background .2s}
+.thumbpick canvas,.ethumb{border-radius:10px}
+.bar{height:6px;border-radius:999px}
+.list{border:0;border-radius:20px;background:color-mix(in srgb,var(--card) 65%,transparent);box-shadow:0 0 0 .5px var(--line)}
+.list div{border-top:.5px solid var(--line)}
+.pvbar{background:light-dark(rgba(255,204,0,.18),rgba(255,204,0,.14));color:light-dark(#6b4e00,#ffd75e)}
+@media(prefers-color-scheme:dark){.pvbar{background:rgba(255,204,0,.14);color:#ffd75e}}
+
+/* スマホ: 下のタブは浮いたカプセル */
+@media(max-width:700px){
+ :root{--bnav:64px;--r:16px}
+ body{padding-bottom:calc(var(--bnav) + 24px + env(safe-area-inset-bottom,0px))}
+ .bottomnav{left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom,0px));height:var(--bnav);padding:0 6px;border:0;border-radius:32px;background:color-mix(in srgb,var(--bg) 70%,transparent);box-shadow:0 12px 36px rgba(0,0,0,.16),0 0 0 .5px var(--line)}
+ .bottomnav .plusbtn .ic{width:40px;height:40px;padding:8px;border:0;background:var(--ink);color:var(--bg);border-radius:50%}
+ .shorts{height:calc(100svh - var(--hdr) - env(safe-area-inset-top,0px) - var(--bnav) - 24px - env(safe-area-inset-bottom,0px))}
+ .sframe{border-radius:0}
+ .player{border-radius:0;box-shadow:none}
+ .ambient{display:none}
+ .shelf{border-radius:22px;padding:16px 14px 18px}
+ .ptitle{font-size:26px}
+ .toast{left:50%;right:auto}
+}
+@media(prefers-reduced-motion:reduce){.thumb,.thumb img,.btn,.chip{transition:none}.card:hover .thumb{transform:none}}
+@media(prefers-color-scheme:dark){.ambient{opacity:.5}}
+
+/* liquid-glass.js 1.2.0 の部品（動きはAPI。ここは形と色だけ） */
+.seek{pointer-events:auto;margin:0 4px}
+.seek .lg-w{height:44px}
+.menu a,.menu button,.pop button{border-radius:24px}
+.nitem{border-radius:22px}
+@media(max-width:700px){
+ .bottomnav a{font-weight:500;color:var(--ink)}
+ .bottomnav a[aria-current]{font-weight:700}
+ .bottomnav a[aria-current] .ic{color:var(--red)}
+}

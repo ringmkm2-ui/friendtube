@@ -1,4 +1,4 @@
-/*! LiquidGlass 1.1.0
+/*! LiquidGlass 1.2.0
  * 本物のiOS画面の録画をコマごとに測って作ったガラスの見た目と動きを、どのページからでも呼び出せるようにしたもの。
  * 使い方: const app = LiquidGlass.create('#box', { background:'grid', pages:[{ items:[{ type:'button', text:'押して', onTap(){} }] }] })
  */
@@ -556,16 +556,16 @@ function attach(target,o0={}){
  const tintOf=()=>{if(O.style==='prominent'||O.color){const c=O.color||'blue',d=O.theme==='dark';if(SYS[c])return hex(SYS[c][d?1:0]);if(Array.isArray(c))return c;if(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c))return hex(c);throw err('BAD_COLOR','色がわかりません: '+c)}return null};
  function build(force){if(gone)return;w=el.offsetWidth;h=el.offsetHeight;if(!w||!h)return;const cs=getComputedStyle(el),R=['TopLeft','TopRight','BottomRight','BottomLeft'].map(k=>{const v=cs['border'+k+'Radius'].split(' ')[0];return Math.min(v.endsWith('%')?parseFloat(v)/100*Math.min(w,h):parseFloat(v)||0,w/2,h/2)});
   if(!['glass','clear','prominent','tint'].includes(O.style))throw err('BAD_STYLE','styleは glass / clear / prominent / tint のどれか: '+O.style);
-  const k=JSON.stringify([w,h,R,O.style,O.color,O.theme,O.blur,O.refraction,O.opacity]);if(!force&&k===key)return;key=k;
-  const clear=O.style==='clear',dark=O.theme==='dark',T=tintOf(),str=cl(O.refraction??.5)*2,bl=O.blur!=null?cl(O.blur)*14:clear?.7:mx(1.5,4.6,ss(40,76,Math.min(w,h))),M=clear?[1,dark?.06:.17,1]:dark?[1.45,.42,.10]:[2.25,.52,1];
+  const k=JSON.stringify([w,h,R,O.style,O.lens,O.color,O.theme,O.blur,O.refraction,O.opacity]);if(!force&&k===key)return;key=k;
+  const clear=O.style==='clear',dark=O.theme==='dark',T=tintOf(),str=cl(O.refraction??.5)*2,bl=O.lens?.01:O.blur!=null?cl(O.blur)*14:clear?.7:mx(1.5,4.6,ss(40,76,Math.min(w,h))),M=O.lens?[1,0,1]:clear?[1,dark?.06:.17,1]:dark?[1.45,.42,.10]:[2.25,.52,1];
   if(canBend()){if(!svgRoot||!svgRoot.isConnected){svgRoot=document.createElementNS(NS,'svg');svgRoot.setAttribute('aria-hidden','true');svgRoot.style.cssText='position:fixed;width:0;height:0;overflow:hidden;pointer-events:none';document.body.appendChild(svgRoot)}
    const m=bendMap(w,h,R,str);F&&F.remove();id='lg-bend-'+(++fid);F=nd('filter',{id,filterUnits:'userSpaceOnUse',primitiveUnits:'userSpaceOnUse',x:0,y:0,width:w,height:h,'color-interpolation-filters':'sRGB'},svgRoot);
    nd('feGaussianBlur',{in:'SourceGraphic',stdDeviation:bl,edgeMode:'duplicate',result:'b'},F);nd('feImage',{href:m.url,x:0,y:0,width:w,height:h,preserveAspectRatio:'none',result:'m'},F);nd('feDisplacementMap',{in:'b',in2:'m',scale:m.scale,xChannelSelector:'R',yChannelSelector:'G',result:'d'},F);nd('feColorMatrix',{in:'d',type:'matrix',values:colorM(...M)},F);
    S.backdropFilter=`url(#${id})`}
   else{const f=`blur(${bl}px) saturate(${M[0]})`;S.webkitBackdropFilter=f;S.backdropFilter=f}
   const solid=T?cl(O.opacity??(clear?.45:1)):0,edge=T?css255(T.map(v=>Math.min(1,v*1.12+.09)),.95):`rgba(255,255,255,${dark?.38:clear?.7:.9})`,low=T?css255(T.map(v=>Math.min(1,v*1.12+.09)),.5):`rgba(255,255,255,${dark?.18:.5})`;
-  S.backgroundColor=T?css255(clear?T:T.map(v=>Math.max(0,v-.038)),solid):canBend()?'transparent':dark?'rgba(26,26,26,.42)':`rgba(255,255,255,${clear?.17:.52})`;
-  S.boxShadow=`0 0 0 .5px rgba(0,0,0,${dark?.3:.13}),inset 0 1px .6px ${edge},inset 0 -1px .6px ${low},inset 0 5px 6px -4px rgba(255,255,255,${dark?.08:.28}),0 5px ${Math.round(12+Math.min(h,100)*.1)}px rgba(0,0,0,${dark?.24:.10})`}
+  if(!O.lens)S.backgroundColor=T?css255(clear?T:T.map(v=>Math.max(0,v-.038)),solid):canBend()?'transparent':dark?'rgba(26,26,26,.42)':`rgba(255,255,255,${clear?.17:.52})`;
+  S.boxShadow=`0 0 0 .5px rgba(0,0,0,${dark?.3:.13}),inset 0 1px .6px ${edge},inset 0 -1px .6px ${low},inset 0 5px 6px -4px rgba(255,255,255,${dark?.08:.28}),${O.lens?'0 2px 8px rgba(0,0,0,.14)':`0 5px ${Math.round(12+Math.min(h,100)*.1)}px rgba(0,0,0,${dark?.24:.10})`}`}
  const pressable=()=>O.press===true||O.press==='auto'&&(el.matches('button,a,[role=button],summary,label')||typeof el.onclick==='function');
  const spr=(s,k,z,d)=>{const c=2*Math.sqrt(k)*(calm.matches?1:z),n=Math.ceil(d/.004);for(let i=0;i<n;i++){s.v+=((s.t-s.x)*k-s.v*c)*d/n;s.x+=s.v*d/n}if(Math.abs(s.t-s.x)<.0008&&Math.abs(s.v)<.01){s.x=s.t;s.v=0;return false}return true};
  /* 実測: 大きさに関係なく一番長い辺が約17pt増え、指には最大4ptだけついてくる */
@@ -575,5 +575,75 @@ function attach(target,o0={}){
  lis(el,'pointerdown',e=>{if(!pressable()||e.button>0||el.disabled)return;on=true;p.t=1;sx=e.clientX;sy=e.clientY;kick()});lis(window,'pointermove',e=>{if(on){mxy[0].t=e.clientX-sx;mxy[1].t=e.clientY-sy}});const off=()=>{if(on){on=false;setTimeout(()=>{if(!on){p.t=0;mxy[0].t=mxy[1].t=0;kick()}},70)}};lis(window,'pointerup',off);lis(window,'pointercancel',off);
  const ro=new ResizeObserver(()=>build());build(true);ro.observe(el);
  const H={element:el,update(o={}){O={...O,...o};build(true);return H},detach(){if(gone)return;gone=true;ac.abort();ro.disconnect();cancelAnimationFrame(raf);F&&F.remove();for(const k in keep)S[k]=keep[k];attached.delete(el)}};attached.set(el,H);return H}
-const api={version:'1.1.0',create,attach,get bends(){return canBend()},supported,addIcon,get icons(){return Object.keys(IC)},get colors(){return Object.fromEntries(Object.entries(SYS).map(([k,v])=>[k,{light:v[0],dark:v[1]}]))},backgrounds:Object.keys(BG)};
+/* ================= 普通のHTMLの部品に、測った動きを付ける ================= */
+const still=()=>matchMedia('(prefers-reduced-motion:reduce)').matches;
+/* ばね: k=強さ z=揺れにくさ(1で揺れない)。下の数字は全部、録画から測った値 */
+const mk=(x=0,k=400,z=1)=>({x,v:0,t:x,k,z}),aim=(s,k,z,t)=>{s.k=k;s.z=z;s.t=t};
+const adv=(s,d)=>{const c=2*Math.sqrt(s.k)*(still()?1:s.z),n=Math.max(1,Math.ceil(d/.004)),h=d/n;for(let i=0;i<n;i++){s.v+=((s.t-s.x)*s.k-s.v*c)*h;s.x+=s.v*h}if(Math.abs(s.t-s.x)<.0008&&Math.abs(s.v)<.01){s.x=s.t;s.v=0;return false}return true};
+const jell=(j,s,g,pv,d)=>{const a=(s.v-pv)/d;j.t=still()?0:cl(g*a*s.v/(Math.abs(s.v)+25),-.6,.6);if(Math.abs(j.t)<.0005)j.t=0};
+function runner(f){let r=0,l=0;const g=t=>{r=0;const d=cl((t-l)/1000,.001,.05);l=t;if(f(d))r=requestAnimationFrame(g)};return{kick(){if(!r){l=performance.now();r=requestAnimationFrame(g)}},stop(){cancelAnimationFrame(r);r=0}}}
+const one=(t,n)=>{const e=typeof t==='string'?document.querySelector(t):t;if(!(e instanceof Element))throw err('NO_TARGET',n+': 部品が見つかりません: '+t);return e};
+const pops=new WeakMap();let stack=[];
+/* 小窓を開く。kind: menu=水滴 / pop=吹き出し / alert=真ん中 / sheet=下から */
+function open(target,o={}){
+ const el=one(target,'open'),kind=o.kind||(o.from?'menu':'alert');if(!['menu','pop','alert','sheet'].includes(kind))throw err('BAD_KIND','kindは menu / pop / alert / sheet のどれか: '+kind);
+ let P=pops.get(el);if(P&&!P.out)return P.done;const S=el.style,from=o.from?one(o.from,'from'):null;
+ if(P){/* 閉じる途中でもう一度: 今の形から開き直す */P.reopen();return P.done}
+ el.hidden=false;S.display=S.display==='none'?'':S.display;S.scale=S.translate='none';
+ const own=!attached.has(el),G=own?attach(el,{press:false,...(o.glass||{})}):attached.get(el),R=el.getBoundingClientRect(),F=from?from.getBoundingClientRect():{left:R.left+R.width/2-22,top:R.top+R.height/2-22,width:44,height:44},tx=R.left+R.width/2,ty=R.top+R.height/2,fx=F.left+F.width/2,fy=F.top+F.height/2,w=R.width,h=R.height,r0=Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius)||0,w/2,h/2);
+ const kids=[...el.children],keep={r:S.borderRadius,o:S.opacity,pe:S.pointerEvents},fk=from&&{o:from.style.opacity,s:from.style.scale},dim=document.createElement('div'),dk_=o.dim??{alert:.27,sheet:.22}[kind]??0;
+ dim.style.cssText='position:fixed;inset:0;touch-action:none;background:#000;opacity:0;z-index:'+(getComputedStyle(el).zIndex==='auto'?0:getComputedStyle(el).zIndex);el.before(dim);
+ const s=mk(0),m=[mk(.3),mk(.3),mk(0),mk(1),mk(1)],ac=new AbortController();let back=0,clock=0,res,wait=[];P={out:false,kind};
+ const go=()=>{P.out=false;S.pointerEvents=keep.pe;dim.style.pointerEvents='';P.done=new Promise(q=>res=q);const v={alert:[520,1],pop:[402,.88],sheet:[306,1],menu:[503,.72]}[kind];aim(s,...v,1);if(kind==='menu'){aim(m[0],503,.72,1);aim(m[1],503,.8,1);aim(m[2],377,.97,1);aim(m[3],7000,1,0);aim(m[4],190,1,0);back=0}};
+ go();if(kind==='menu'&&!still()){m[0].v=1.3;m[1].v=6;m[2].v=38}
+ const inner=(a,b)=>{for(const k of kids){k.style.opacity=a>=.999?'':a;k.style.filter=b>.05?`blur(${b.toFixed(2)}px)`:''}};
+ function draw(){const x=s.x;if(kind==='menu'){const mw=Math.max(.001,m[0].x),mh=Math.max(.001,m[1].x),sy=m[2].x,sb=m[3].x,dy=ty-fy,yy=Math.abs(dy)>70?dy*sy/(1+Math.max(0,sy-1)*(1-70/Math.abs(dy))):dy*sy,X=mx(fx,tx,cl(mw*1.15)),cw=w*mw,ch=h*mh,r=mx(r0,Math.min(cw,ch)/2,Math.pow(cl(m[4].x),.4));
+   S.scale=mw.toFixed(4)+' '+mh.toFixed(4);S.translate=(X-tx).toFixed(2)+'px '+(fy+yy-ty).toFixed(2)+'px';S.borderRadius=`${(r/mw).toFixed(1)}px/${(r/mh).toFixed(1)}px`;S.opacity=P.out?(mx(1,.56,ss(.28,.5,mw))+.44*ss(.93,1,mw))*ss(.01,.08,mw):1;
+   const a=P.out?cl((mw-.8)*5):ss(.55,.93,mw);inner(a,(1-(P.out?a:ss(.6,1,mw)))*2.6);if(from){from.style.opacity=ss(.45,.95,sb)*(fk.o===''?1:+fk.o);from.style.scale=Math.max(.01,sb).toFixed(3)}}
+  else if(kind==='pop'){const k=mx(.2,1,x),up=ty<fy;S.transformOrigin=`${fx-R.left}px ${up?h:0}px`;S.scale=k.toFixed(4);S.opacity=cl(x*2.6);inner(cl(x*2.6),(1-cl(x))*1.2)}
+  else if(kind==='alert'){S.scale=(P.out?1:mx(1.1,1,x)).toFixed(4);S.opacity=cl(x)}
+  else S.translate=`0 ${((1-x)*(innerHeight-R.top+30)).toFixed(1)}px`;dim.style.opacity=dk_*cl(x)}
+ const run=runner(d=>{clock+=d;let a=adv(s,d);if(kind==='menu')for(const q of m)a=adv(q,d)||a;if(back){a=true;if(clock>back){back=0;aim(m[3],676,1,1)}}
+  if(P.out&&(kind==='menu'?m[0].x<.02&&m[3].x>.992:s.x<.012)){end();return false}draw();if(!a&&!P.out&&res){res();res=null}return a});
+ function end(){run.stop();ac.abort();dim.remove();S.scale=S.translate=S.transformOrigin='';S.borderRadius=keep.r;S.opacity=keep.o;S.pointerEvents=keep.pe;S.display='none';el.hidden=true;inner(1,0);if(from){from.style.opacity=fk.o;from.style.scale=fk.s}if(own)G.detach();pops.delete(el);stack=stack.filter(q=>q!==el);if(res){res();res=null}for(const q of wait)q()}
+ P.reopen=()=>{go();run.kick()};P.close=()=>new Promise(q=>{wait.push(q);if(P.out)return;P.out=true;S.pointerEvents='none';dim.style.pointerEvents='none';aim(s,{sheet:306,menu:272,pop:1600,alert:700}[kind],1,0);if(kind==='menu'){aim(m[0],272,1,0);aim(m[1],272,1,0);aim(m[2],484,1,0);aim(m[4],2500,1,1);m[0].v=Math.min(m[0].v,0)-5*m[0].x;m[1].v=Math.min(m[1].v,0)-5*m[1].x;m[2].v+=still()?0:36*cl(m[0].x);back=clock+.075}call(o.onClose);run.kick()});
+ const dis=o.dismiss??kind!=='alert';dim.addEventListener('click',()=>{if(dis&&!P.out)P.close()});addEventListener('keydown',e=>{if(e.key==='Escape'&&dis&&!P.out&&stack[stack.length-1]===el){e.stopPropagation();P.close()}},{signal:ac.signal});
+ pops.set(el,P);stack.push(el);draw();run.kick();return P.done}
+function close(target){const el=one(target,'close'),P=pops.get(el);return P?P.close():Promise.resolve()}
+/* つまみのレンズ。大きさは持ち上がった時の寸法で作り、普段は縮めて白い板にする */
+function lens(p,W,H){const e=document.createElement('div');e.style.cssText=`position:absolute;left:0;top:0;width:${W}px;height:${H}px;margin:${-H/2}px 0 0 ${-W/2}px;border-radius:99px;pointer-events:none;will-change:translate,scale`;p.appendChild(e);const g=attach(e,{style:'clear',lens:true,press:false});return{e,g,put(x,y,w,h,white){const S=e.style;S.translate=`${x.toFixed(2)}px ${y.toFixed(2)}px`;S.scale=`${(w/W).toFixed(4)} ${(h/H).toFixed(4)}`;S.backgroundColor=`rgba(255,255,255,${cl(white).toFixed(3)})`}}}
+let css=null;const sheet=()=>{if(css)return;css=document.createElement('style');css.textContent='.lg-r{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;margin:0!important;opacity:0!important;cursor:pointer;-webkit-appearance:none;appearance:none}.lg-r::-webkit-slider-thumb{-webkit-appearance:none;width:34px;height:44px}.lg-r::-moz-range-thumb{width:34px;height:44px;border:0}.lg-w{position:relative;display:block;height:44px;-webkit-tap-highlight-color:transparent}.lg-w:focus-within:has(:focus-visible){outline:3px solid #0088ff;outline-offset:2px;border-radius:12px}.lg-t{position:absolute;pointer-events:none;overflow:hidden}';document.head.appendChild(css)};
+const parts=new WeakMap();
+const many=(t,f,o)=>{const L=typeof t==='string'?[...document.querySelectorAll(t)]:t instanceof Element?[t]:[...t];if(!L.length)throw err('NO_TARGET','部品が見つかりません: '+t);const H=L.map(e=>parts.get(e)||f(e,o||{}));return H.length===1?H[0]:{update(){H.forEach(h=>h.update())},detach(){H.forEach(h=>h.detach())}}};
+const hue=(c,d)=>SYS[c]?SYS[c][d?1:0]:c;
+function wrapIn(i){sheet();const w=document.createElement('span');w.className='lg-w';i.before(w);const t=document.createElement('span');t.className='lg-t';w.append(t,i);i.classList.add('lg-r');return[w,t,()=>{i.classList.remove('lg-r');w.before(i);w.remove();parts.delete(i)}]}
+/* <input type="range"> の見た目と動きを変える。値とイベントは元のまま */
+const slider=(t,o)=>many(t,(i,o)=>{if(!i.matches('input[type=range]'))throw err('BAD_TARGET','sliderには <input type="range"> を渡してください');const[w,tr,undo]=wrapIn(i),fl=document.createElement('span');tr.style.cssText='left:0;right:0;top:19px;height:6px;border-radius:3px;background:rgba(120,120,128,.2)';fl.style.cssText=`position:absolute;left:0;top:0;bottom:0;background:${hue(o.color||'blue')}`;tr.append(fl);
+ const L=lens(w,57.8,37.2),x=mk(0,15000,.6),p=mk(0,520,1),j=mk(0,70,.34),ac=new AbortController();let live=false;const to=()=>{const a=+i.min||0,b=i.max===''?100:+i.max;return 17+(b>a?(i.value-a)/(b-a):0)*(w.clientWidth-34)};
+ const draw=()=>{const J=j.x*cl(p.x);fl.style.width=x.x.toFixed(2)+'px';L.put(x.x,22,(38+p.x*19.8)*Math.exp(J),(24+p.x*13.2)*Math.exp(-1.04*J),1-p.x*1.8)};
+ const run=runner(d=>{const pv=x.v;x.t=to();let a=adv(x,d);jell(j,x,2.28e-5,pv,d);a=adv(p,d)||a;a=adv(j,d)||a;draw();return a||p.t>0});const up=()=>{x.t=to();if(!live){live=true;x.x=x.t}run.kick()},off=()=>setTimeout(()=>{aim(p,520,1,0);run.kick()},70),s={signal:ac.signal};
+ i.addEventListener('input',up,s);i.addEventListener('change',up,s);i.addEventListener('pointerdown',()=>{aim(p,2500,1,1);run.kick()},s);addEventListener('pointerup',off,s);addEventListener('pointercancel',off,s);const ro=new ResizeObserver(()=>{x.x=x.t=to();x.v=0;run.kick()});ro.observe(w);up();draw();
+ const H={update:up,detach(){ac.abort();ro.disconnect();run.stop();L.g.detach();L.e.remove();undo()}};parts.set(i,H);return H},o);
+/* <input type="checkbox"> をスイッチにする */
+const toggle=(t,o)=>many(t,(i,o)=>{if(!i.matches('input[type=checkbox]'))throw err('BAD_TARGET','toggleには <input type="checkbox"> を渡してください');const[w,tr,undo]=wrapIn(i);w.style.cssText='width:63px;display:inline-block;vertical-align:middle';tr.style.cssText='left:0;top:8px;width:63px;height:28px;border-radius:14px';const c=hue(o.color||'green'),fl=document.createElement('span');fl.style.cssText=`position:absolute;inset:0;background:${c}`;tr.style.background='rgba(120,120,128,.16)';tr.append(fl);i.style.touchAction='pan-y';
+ const L=lens(w,59,38),x=mk(i.checked?42:21,900,.9),p=mk(0,520,1),j=mk(0,72,.48),q=mk(i.checked?1:0,200,1),ac=new AbortController();let dr=null,x0=0,b0=0,mv=false,eat=false;
+ const draw=()=>{const J=j.x*cl(p.x);fl.style.opacity=cl(q.x);L.put(x.x,22,(38+p.x*21)*Math.exp(J),(24+p.x*14)*Math.exp(-1.14*J),1-p.x*1.8)},run=runner(d=>{const pv=x.v;aim(x,...(dr!=null?[194,.84,dr]:[900,.9,i.checked?42:21]));q.t=i.checked?1:0;let a=adv(x,d);jell(j,x,1.8e-5,pv,d);a=adv(p,d)||a;a=adv(j,d)||a;a=adv(q,d)||a;draw();return a||p.t>0}),s={signal:ac.signal};
+ i.addEventListener('change',()=>run.kick(),s);i.addEventListener('pointerdown',e=>{x0=e.clientX;b0=dr=i.checked?42:21;mv=eat=false;aim(p,2500,1,1);run.kick()},s);
+ addEventListener('pointermove',e=>{if(dr==null)return;const v=b0+e.clientX-x0,f=u=>10.55*(1-Math.exp(-u/26));dr=v>42?42+f(v-42):v<21?21-f(21-v):v;if(Math.abs(e.clientX-x0)>8)mv=true;if(mv&&i.checked!==v>31.5){i.checked=v>31.5;i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}))}},s);
+ const off=()=>{if(dr==null)return;dr=null;eat=mv;setTimeout(()=>{eat=false;aim(p,520,1,0);run.kick()},150)};addEventListener('pointerup',off,s);addEventListener('pointercancel',off,s);i.addEventListener('click',e=>{if(eat&&e.detail){eat=false;e.preventDefault();e.stopImmediatePropagation()}},{signal:ac.signal,capture:true});draw();
+ const H={update(){run.kick()},detach(){ac.abort();run.stop();L.g.detach();L.e.remove();undo()}};parts.set(i,H);return H},o);
+/* 横に並んだボタンの入れ物をタブバーにする。触ると選択中の丸が持ち上がり、レンズになって指についてくる */
+const tabs=(t,o)=>many(t,(bar,o)=>{const B=[...bar.children].filter(e=>e.matches('button,a,[role=tab]')),n=B.length;if(n<2)throw err('BAD_TARGET','tabsには、ボタンかリンクが2つ以上入った部品を渡してください');const own=!attached.has(bar);if(own)attach(bar,{press:false,...(o.glass||{})});
+ const cs=getComputedStyle(bar),posd=cs.position!=='static',kp=bar.style.position,kt=bar.style.touchAction;if(!posd)bar.style.position='relative';bar.style.touchAction='none';const pill=document.createElement('div');pill.style.cssText='position:absolute;z-index:-1;left:0;top:4px;bottom:4px;border-radius:99px;pointer-events:none;background:currentColor';bar.append(pill);let L=null,W=0,HH=0,ox=0,oy=0,C=[];let cur=cl(o.index??Math.max(0,B.findIndex(b=>b.matches('[aria-current],[aria-selected=true],.active'))),0,n-1);
+ const x=mk(0,137,.65),on=mk(0,402,.88),j=mk(0,72,.48),ac=new AbortController();let drag=false,g=0,x0=0,far=false,until=false,eat=false;
+ function lay(){const r=bar.getBoundingClientRect(),h=bar.offsetHeight;C=B.map(b=>b.offsetLeft+b.offsetWidth/2);W=Math.min(...B.map(b=>b.offsetWidth),bar.offsetWidth/n);HH=h-8;pill.style.width=W+'px';if(L){L.g.detach();L.e.remove()}const fixed=cs.position==='fixed';L=lens(fixed?bar.parentNode:bar.offsetParent||document.body,W+23.5,HH+21.5);L.e.style.position=fixed?'fixed':'absolute';L.e.style.zIndex=cs.zIndex;L.e.style.visibility='hidden';ox=fixed?r.left:bar.offsetLeft;oy=(fixed?r.top:bar.offsetTop)+h/2;if(!drag){x.x=x.t=C[cur];x.v=0}draw()}
+ const mark=()=>B.forEach((b,i)=>i===cur?b.setAttribute('aria-current','true'):b.removeAttribute('aria-current')),draw=()=>{const a=cl(on.x),J=j.x*a;pill.style.translate=(x.x-W/2).toFixed(2)+'px 0';pill.style.opacity=.1*(1-a);L.e.style.visibility=a>.01?'visible':'hidden';L.e.style.opacity=ss(0,.35,a);if(a>.01)L.put(ox+x.x,oy,(W+23.5*on.x)*Math.exp(J),(HH+21.5*on.x)*Math.exp(-1.14*J),0)};
+ const run=runner(d=>{const pv=x.v;let a=adv(x,d);jell(j,x,4.8e-5,pv,d);a=adv(on,d)||a;a=adv(j,d)||a;if(until&&!drag&&Math.abs(x.x-x.t)<W*.55){until=false;on.t=0;a=true}draw();return a||drag||until}),near=v=>C.reduce((b,c,i)=>Math.abs(c-v)<Math.abs(C[b]-v)?i:b,0),pick=(i,say)=>{const ch=i!==cur;cur=i;x.t=C[i];mark();run.kick();if(ch&&say)call(o.onChange,i,B[i])},s={signal:ac.signal};
+ bar.addEventListener('pointerdown',e=>{if(e.button>0||drag)return;const v=e.clientX-bar.getBoundingClientRect().left,i=near(v);drag=true;far=eat=false;x0=e.clientX;g=v-C[i];x.t=C[i];on.t=1;run.kick()},s);
+ addEventListener('pointermove',e=>{if(!drag)return;if(Math.abs(e.clientX-x0)>10)far=true;const v=e.clientX-bar.getBoundingClientRect().left-g,a=C[0]-3,b=C[n-1]+3;x.t=v<a?a-3.6*(1-Math.exp((v-a)/3.6)):v>b?b+3.6*(1-Math.exp((b-v)/3.6)):v},s);
+ const off=e=>{if(!drag)return;drag=false;until=true;const i=near(x.t);if(e.type==='pointercancel'){pick(cur);return}if(far){eat=true;setTimeout(()=>{eat=false},60);const b=B[i];pick(i,true);setTimeout(()=>{eat=false;b.click()},0)}else run.kick()};addEventListener('pointerup',off,s);addEventListener('pointercancel',off,s);
+ bar.addEventListener('click',e=>{if(eat){e.preventDefault();e.stopImmediatePropagation();return}const i=B.findIndex(b=>b.contains(e.target));if(i>=0)pick(i,true)},{signal:ac.signal,capture:true});for(const b of B)for(const m of[...b.querySelectorAll('a,img'),b])m.draggable=false;
+ const ro=new ResizeObserver(lay);ro.observe(bar);addEventListener('resize',lay,s);lay();mark();
+ const H={get index(){return cur},go(i){pick(cl(i|0,0,n-1))},update:lay,detach(){ac.abort();ro.disconnect();run.stop();L.g.detach();L.e.remove();pill.remove();bar.style.position=kp;bar.style.touchAction=kt;if(own)attached.get(bar)?.detach();parts.delete(bar)}};parts.set(bar,H);return H},o);
+const api={version:'1.2.0',create,attach,open,close,slider,toggle,tabs,get bends(){return canBend()},supported,addIcon,get icons(){return Object.keys(IC)},get colors(){return Object.fromEntries(Object.entries(SYS).map(([k,v])=>[k,{light:v[0],dark:v[1]}]))},backgrounds:Object.keys(BG)};
 return api});

@@ -74,50 +74,19 @@ function glass(el, o = {}) {
   } catch (e) { console.warn('glass', e); return null; }
 }
 const glassPage = (el, o) => { const h = glass(el, o); if (h) onLeave(() => h.detach()); return h; }; // ページを移ったら外す
-/* liquid-glass.js の create() と同じばねの数字で、メニューを押したボタンから水滴のようにふくらませる
-   （幅 503/.72、高さ 503/.8、中身 190/1。小窓は 520/1） */
-const calmQ = matchMedia('(prefers-reduced-motion: reduce)');
-function springRun(el, specs, done) {
-  cancelAnimationFrame(el._sr);
-  const S = specs.map(([x, t, k, z]) => ({ x, t, k, z: calmQ.matches ? 1 : z, v: 0 }));
-  let last = performance.now();
-  const step = now => {
-    const d = Math.min(.05, (now - last) / 1000); last = now; let busy = false;
-    for (const s of S) {
-      const c = 2 * Math.sqrt(s.k) * s.z, n = Math.ceil(d / .004);
-      for (let i = 0; i < n; i++) { s.v += ((s.t - s.x) * s.k - s.v * c) * d / n; s.x += s.v * d / n; }
-      if (Math.abs(s.t - s.x) > .001 || Math.abs(s.v) > .01) busy = true; else { s.x = s.t; s.v = 0; }
-    }
-    done(S.map(s => s.x), !busy);
-    if (busy) el._sr = requestAnimationFrame(step);
-  };
-  el._sr = requestAnimationFrame(step);
+/* 小窓・メニューの出し入れは liquid-glass.js 1.2.0 の open / close に任せる（動きは自分で書かない） */
+const gOpts = o => ({ glass: { theme: glassTheme(), blur: .9, ...o } });
+function showPanel(el, from) { if (!LG) { el.hidden = false; return; } LG.open(el, { from, ...gOpts() }); }
+function hidePanel(el) { if (!el || el.hidden) return Promise.resolve(); if (!LG) { el.hidden = true; return Promise.resolve(); } return LG.close(el); }
+/* 動画の色を後ろにぼんやり光らせる（YouTubeのアンビエントモード） */
+function ambient(vid, c) {
+  if (!c || matchMedia('(max-width:700px)').matches) return;
+  const x = c.getContext('2d'); let ok = true;
+  const draw = () => { if (!ok || !vid.videoWidth) return; try { x.drawImage(vid, 0, 0, c.width, c.height); } catch (e) { ok = false; c.hidden = true; } };
+  const iv = setInterval(() => { if (!vid.paused) draw(); }, 220);
+  ['loadeddata', 'seeked', 'play'].forEach(n => vid.addEventListener(n, draw));
+  onLeave(() => clearInterval(iv));
 }
-function dropOpen(el, anchor) {
-  if (!LG || calmQ.matches) return;
-  const r = el.getBoundingClientRect(), a = anchor?.getBoundingClientRect?.();
-  const ox = a ? a.left + a.width / 2 - r.left : r.width / 2, oy = a ? a.top + a.height / 2 - r.top : 0;
-  el.style.transformOrigin = `${ox}px ${oy}px`;
-  el.classList.add('dropping');
-  springRun(el, [[.3, 1, 503, .72], [.3, 1, 503, .8], [0, 1, 190, 1]], ([w, h, q], end) => {
-    el.style.scale = `${w.toFixed(4)} ${h.toFixed(4)}`; el.style.setProperty('--q', q.toFixed(3));
-    if (end) { el.style.scale = ''; el.classList.remove('dropping'); }
-  });
-}
-function dropClose(el, done) {
-  if (!LG || calmQ.matches || el.hidden) return done();
-  el.classList.add('dropping');
-  springRun(el, [[1, .3, 503, 1], [1, .3, 503, 1], [1, 0, 700, 1]], ([w, h, q], end) => {
-    el.style.scale = `${w.toFixed(4)} ${h.toFixed(4)}`; el.style.setProperty('--q', q.toFixed(3)); el.style.opacity = Math.min(1, q * 2.5).toFixed(3);
-    if (end || q < .02) { cancelAnimationFrame(el._sr); el.style.scale = ''; el.style.opacity = ''; el.classList.remove('dropping'); done(); }
-  });
-}
-function popIn(el) { // 小窓: 少し大きいところから、ばねで落ち着く
-  if (!LG || calmQ.matches) return;
-  springRun(el, [[1.12, 1, 520, 1], [0, 1, 520, 1]], ([s, o]) => { el.style.scale = s.toFixed(4); el.style.opacity = Math.min(1, o).toFixed(3); if (o >= 1 && s === 1) { el.style.scale = ''; el.style.opacity = ''; } });
-}
-const showPanel = (el, anchor) => { el.hidden = false; dropOpen(el, anchor); };
-const hidePanel = el => { if (!el || el.hidden || el._closing) return; el._closing = 1; dropClose(el, () => { el.hidden = true; el._closing = 0; }); };
 function toggleFull(box = $('#player')) {
   const vid = box?.querySelector('video'); if (!box) return;
   if (document.fullscreenElement) return document.exitFullscreen().catch(() => {});
@@ -129,7 +98,7 @@ const playerHTML = (cc = false) => LG ? `<div class="ptap"></div><div class="pfl
   <div class="pui">
     <button type="button" class="gb big" data-p="big" aria-label="再生">${icf('play')}</button>
     <div class="pbot">
-      <div class="seek" aria-label="再生位置"><i class="sbuf"></i><i class="sfill"></i><i class="sknob"></i></div>
+      <div class="seek"><input type="range" class="seekr" min="0" max="1000" step="1" value="0" aria-label="再生位置"></div>
       <div class="prow">
         <button type="button" class="gb" data-p="play" aria-label="再生">${icf('play')}</button>
         <div class="gcap"><button type="button" class="gbi" data-p="mute" aria-label="ミュート">${ic('vol')}</button><span class="gtime">0:00 / 0:00</span></div>
@@ -139,15 +108,15 @@ const playerHTML = (cc = false) => LG ? `<div class="ptap"></div><div class="pfl
     </div>
   </div>` : '';
 function playerUI(box, vid, o = {}) {
-  const q = s => box.querySelector(s), tap = q('.ptap'), big = q('[data-p=big]'), pl = q('[data-p=play]'), mute = q('[data-p=mute]'), tm = q('.gtime'), seek = q('.seek'), full = q('[data-p=full]'), cc = q('[data-p=cc]'), fl = q('.pflash');
+  const q = s => box.querySelector(s), tap = q('.ptap'), big = q('[data-p=big]'), pl = q('[data-p=play]'), mute = q('[data-p=mute]'), tm = q('.gtime'), rng = q('.seekr'), full = q('[data-p=full]'), cc = q('[data-p=cc]'), fl = q('.pflash');
   const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
   glassPage(big, { theme: 'dark' }); glassPage(pl, { theme: 'dark' }); $$('.gcap', box).forEach(e => glassPage(e, { theme: 'dark' }));
   let hideT = 0, seeking = false;
+  let sl = null; try { sl = LG.slider(rng, { color: '#ffffff' }); onLeave(() => sl.detach()); } catch (e) { console.warn('slider', e); }
   const upd = () => { const p = vid.paused; pl.innerHTML = big.innerHTML = p ? icf('play') : icf('pause'); pl.setAttribute('aria-label', p ? '再生' : '一時停止'); big.setAttribute('aria-label', p ? '再生' : '一時停止'); box.classList.toggle('paused', p); if (!p) show(); };
   const tupd = () => {
     const d = vid.duration || 0, t = vid.currentTime || 0; tm.textContent = `${dur(t)} / ${dur(d)}`;
-    seek.style.setProperty('--p', d ? Math.min(1, t / d) : 0);
-    try { const b = vid.buffered; seek.style.setProperty('--b', d && b.length ? b.end(b.length - 1) / d : 0); } catch (e) {}
+    if (!seeking) { rng.value = d ? Math.round(Math.min(1, t / d) * 1000) : 0; sl?.update(); }
   };
   const vupd = () => { mute.innerHTML = ic(vid.muted || vid.volume === 0 ? 'mute' : 'vol'); };
   const show = () => { box.classList.add('ui'); clearTimeout(hideT); hideT = setTimeout(() => { if (!vid.paused && !seeking && !$('.pop')) box.classList.remove('ui'); }, 2800); };
@@ -176,12 +145,11 @@ function playerUI(box, vid, o = {}) {
   box.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') show(); });
   box.addEventListener('mouseleave', () => { if (!vid.paused && !seeking) box.classList.remove('ui'); });
   // シークバー（指でもマウスでもなぞれる）
-  const seekTo = e => { const r = seek.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); if (vid.duration) { vid.currentTime = f * vid.duration; tupd(); } };
-  const knob = q('.sknob'); let lens = null;
-  seek.addEventListener('pointerdown', e => { seeking = true; seek.setPointerCapture(e.pointerId); seek.classList.add('drag'); lens = glass(knob, { style: 'clear', theme: 'dark', press: false }); seekTo(e); show(); });
-  seek.addEventListener('pointermove', e => { if (seeking) seekTo(e); });
-  const end = () => { if (!seeking) return; seeking = false; seek.classList.remove('drag'); lens?.detach(); lens = null; show(); };
-  seek.addEventListener('pointerup', end); seek.addEventListener('pointercancel', end);
+  // シークバーは <input type="range"> を LiquidGlass.slider にしたもの（つまみのレンズもAPIの動き）
+  rng.addEventListener('pointerdown', () => { seeking = true; show(); });
+  rng.addEventListener('input', () => { if (vid.duration) vid.currentTime = rng.value / 1000 * vid.duration; tm.textContent = `${dur(vid.currentTime || 0)} / ${dur(vid.duration || 0)}`; show(); });
+  const end = () => { if (!seeking) return; seeking = false; show(); };
+  addEventListener('pointerup', end); addEventListener('pointercancel', end); onLeave(() => { removeEventListener('pointerup', end); removeEventListener('pointercancel', end); });
   vid.addEventListener('error', () => box.classList.add('broken'));
   onLeave(() => { clearTimeout(hideT); clearTimeout(tapT); });
   upd(); tupd(); vupd(); show();
@@ -269,11 +237,20 @@ function chaptersOf(desc) {
   }
   return out.length >= 2 && out[0].t === 0 ? out.sort((a, b) => a.t - b.t) : [];
 }
+const realClose = HTMLDialogElement.prototype.close;
 function dialog(html) {
   const d = $('#dlg');
-  d.onclose = null; if (d.open) d.close(); // 前のダイアログを閉じてから開き直す
-  d.innerHTML = html; d.showModal();
-  const g = glass(d, { blur: .9 }); popIn(d); if (g) d.addEventListener('close', () => g.detach(), { once: true });
+  d.onclose = null;
+  if (!LG) { if (d.open) realClose.call(d); d.innerHTML = html; d.showModal(); }
+  else {
+    // 閉じる動きは open/close に任せる。閉じ終わってから本当に閉じる
+    if (!d._lg) { d._lg = 1; d.close = function (v) { if (!this.open || this._closing) return; this._closing = true; LG.close(this).then(() => { if (this._closing) { this._closing = false; realClose.call(this, v); } }); };
+      d.addEventListener('cancel', e => { e.preventDefault(); d.close(); }); }
+    const wasOpen = d.open && !d._closing; d._closing = false;
+    d.innerHTML = html;
+    if (!d.open) d.showModal();
+    if (!wasOpen) LG.open(d, { kind: 'alert', dim: 0, ...gOpts() });
+  }
   d.onclick = e => { if (e.target === d) d.close(); };
   $$('[data-close]', d).forEach(b => b.onclick = () => d.close());
   return d;
@@ -283,6 +260,7 @@ function confirmBox(title, body, yes, danger = true) {
     const d = dialog(`<h2>${esc(title)}</h2><p class="hint">${esc(body)}</p><div class="acts"><button class="btn" data-close>キャンセル</button><button class="btn ${danger ? 'danger' : 'main'}" id="cYes">${esc(yes)}</button></div>`);
     d.onclose = () => { if (!d.open) ok(false); }; // 前のダイアログの「閉じた」合図が遅れて届いても無視する
     $('#cYes').onclick = () => { d.onclose = null; d.close(); ok(true); };
+    if (LG) d.addEventListener('close', () => {}, { once: true });
   });
 }
 
@@ -329,13 +307,15 @@ function shell(content, opt = {}) {
   </nav>`;
 }
 function bindShell() {
-  glassPage($('header.top')); glassPage($('#sForm'), { style: 'clear' }); glassPage($('.bottomnav'));
-  glassPage($('#menu'), { blur: .9 }); glassPage($('#npanel'), { blur: .9 });
+  glassPage($('header.top')); glassPage($('#sForm'), { style: 'clear' });
+  const bn = $('.bottomnav');
+  if (LG) { try { const t = LG.tabs(bn, { index: Math.max(0, [...bn.children].findIndex(a => a.classList.contains('on'))), glass: { theme: glassTheme() } }); onLeave(() => t.detach()); } catch (e) { console.warn('tabs', e); } }
   $('#sForm').onsubmit = e => { e.preventDefault(); const q = $('#sIn').value.trim(); if (q) go('/results?q=' + encodeURIComponent(q)); };
   $('#sOpen').onclick = () => { document.body.classList.add('searching'); $('#sIn').focus(); };
   $('#sIn').onblur = () => setTimeout(() => document.body.classList.remove('searching'), 150);
   $('#meBtn').onclick = e => { e.stopPropagation(); hidePanel($('#npanel')); const m = $('#menu'); m.hidden ? showPanel(m, e.currentTarget) : hidePanel(m); };
   $('#bell').onclick = e => { e.stopPropagation(); hidePanel($('#menu')); toggleNotifs(e.currentTarget); };
+  onLeave(() => { for (const id of ['#menu', '#npanel']) { const el = $(id); if (el && !el.hidden) { el.hidden = true; } } });
   const side = () => { document.body.classList.toggle('navopen'); $('#scrim').hidden = !document.body.classList.contains('navopen'); };
   $('#burger').onclick = side; $('#scrim').onclick = side;
   const lo = $('#logout'); if (lo) lo.onclick = async () => { await fetch('/auth/logout', { method: 'POST' }); location.href = '/login'; };
@@ -344,14 +324,14 @@ const NTEXT = { video: '新しい動画を投稿しました', comment: 'があ�
 async function toggleNotifs(anchor) {
   const p = $('#npanel');
   if (!p.hidden) { hidePanel(p); return; }
-  p.innerHTML = '<div class="np-head">通知</div><div class="loading small">読み込み中…</div>'; showPanel(p, anchor);
   try {
-    const { notifications: ns } = await api('/notifications');
+    const { notifications: ns } = await api('/notifications'); // 中身をそろえてから開く（open は開く時の中身に動きを付ける）
     p.innerHTML = `<div class="np-head">通知</div>` + (ns.length ? ns.map(n => `<a class="nitem ${n.read ? '' : 'new'}" href="${n.video ? '/watch/' + esc(n.video.id) : n.actor ? '/channel/' + esc(n.actor.key) : '/'}" data-link>
       ${n.actor ? avatar(n.actor) : ''}<span class="nt"><span>${n.type === 'video' ? `<b>${esc(n.actor?.name)}</b> が${NTEXT.video}：${esc(n.video?.title)}` : `<b>${esc(n.actor?.name)}</b> ${NTEXT[n.type] || ''}${n.text ? `：「${esc(n.text)}」` : ''}`}</span><small>${ago(n.at)}</small></span>
       ${n.video ? thumb({ ...n.video, progress: 0 }, 'nth') : ''}</a>`).join('') : '<div class="empty small"><strong>通知はまだないよ</strong>チャンネルを登録すると新しい動画のお知らせが届く</div>');
+    showPanel(p, anchor);
     if (ns.some(n => !n.read)) { await api('/notifications/read', { method: 'POST', body: {} }); me.unread = 0; $('.badge-n')?.remove(); }
-  } catch (e) { p.innerHTML = `<div class="empty small">${esc(e.message)}</div>`; }
+  } catch (e) { p.innerHTML = `<div class="empty small">${esc(e.message)}</div>`; showPanel(p, anchor); }
 }
 
 /* ================= ホーム ================= */
@@ -387,6 +367,7 @@ async function pageWatch(id, q) {
     <div class="pll">${pl.videos.map((x, i) => `<a class="plrow ${x.id === id ? 'on' : ''}" href="/watch/${esc(x.id)}?list=${esc(listId)}" data-link><span class="idx">${x.id === id ? '▶' : i + 1}</span>${thumb(x)}<span><h4>${esc(x.title)}</h4><small>${esc(x.by.name)}</small></span></a>`).join('')}</div></div>` : '';
   return `<div class="watch ${store.get('theater', false) ? 'theater' : ''}" id="watch">
     <div class="wmain">
+      <canvas class="ambient" id="amb" width="32" height="18" aria-hidden="true"></canvas>
       <div class="player" id="player">
         <video id="vid" src="${esc(v.src)}" ${LG ? '' : 'controls'} playsinline preload="metadata" ${v.thumb ? `poster="${esc(v.thumb)}"` : ''}>
           ${v.captions ? `<track kind="subtitles" src="/api/videos/${esc(v.id)}/captions.vtt" srclang="ja" label="日本語" ${store.get('cc', false) ? 'default' : ''}>` : ''}
@@ -487,17 +468,18 @@ function bindWatch(id, q) {
   const cc = $('#ccBtn');
   const setCC = on => { if (vid.textTracks[0]) vid.textTracks[0].mode = on ? 'showing' : 'hidden'; store.set('cc', on); cc?.classList.toggle('on', on); };
   if (cc) { cc.onclick = () => setCC(!store.get('cc', false)); vid.textTracks[0] && (vid.textTracks[0].mode = store.get('cc', false) ? 'showing' : 'hidden'); }
+  ambient(vid, $('#amb'));
   if (LG) playerUI($('#player'), vid, { setCC, speedMenu: a => $('#spBtn').onclick({ currentTarget: a, stopPropagation() {} }) });
 
   // 次の動画へ（自動再生）
   vid.addEventListener('ended', () => {
-    if (vid.loop || !store.get('autoplay', true)) return;
+    if (vid.loop || !store.get('autoplay', true) || $('#dlg').open) return; // 小窓を開いてる間は次へ行かない
     const nx = nextVideo(); if (!nx) return;
     let n = 5; const box = $('#nextup'); box.hidden = false;
     const draw = () => { box.innerHTML = `<small>次の動画 ${n}秒</small><b>${esc(nx.title)}</b><span>${esc(nx.by.name)}</span><div><button class="btn" id="nuNo">キャンセル</button><button class="btn main" id="nuGo">今すぐ再生</button></div>`;
       $('#nuNo').onclick = () => { clearInterval(tm); box.hidden = true; }; $('#nuGo').onclick = () => { clearInterval(tm); goNext(nx); }; };
     draw();
-    const tm = setInterval(() => { n--; if (n <= 0) { clearInterval(tm); goNext(nx); } else draw(); }, 1000);
+    const tm = setInterval(() => { if ($('#dlg').open) return; n--; if (n <= 0) { clearInterval(tm); goNext(nx); } else draw(); }, 1000);
     onLeave(() => clearInterval(tm));
   });
 
@@ -549,16 +531,17 @@ const goNext = nx => go('/watch/' + nx.id + (W.pl ? '?list=' + encodeURIComponen
 function popMenu(anchor, items) {
   $$('.pop').forEach(x => x._close ? x._close() : x.remove());
   const m = document.createElement('div'); m.className = 'pop';
-  m.innerHTML = items.map((it, i) => `<button data-i="${i}" class="${it.on ? 'on' : ''} ${it.danger ? 'danger' : ''}">${it.icon ? ic(it.icon) : ''}${esc(it.text)}${it.on ? ic('check', 'ck') : ''}</button>`).join('');
+  m.innerHTML = items.map((it, i) => `<button type="button" data-i="${i}" class="${it.on ? 'on' : ''} ${it.danger ? 'danger' : ''}">${it.icon ? ic(it.icon) : ''}<span>${esc(it.text)}</span>${it.on ? ic('check', 'ck') : ''}</button>`).join('');
   (document.fullscreenElement || document.body).append(m);
+  // 開いた時の位置と大きさを先に決める
   const r = anchor.getBoundingClientRect(), up = r.bottom + 6 + m.offsetHeight > innerHeight - 8;
   m.style.top = Math.max(8, up ? r.top - 6 - m.offsetHeight : r.bottom + 6) + 'px';
   m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, r.right - m.offsetWidth)) + 'px';
-  const g = glass(m, { blur: .9 }); dropOpen(m, anchor);
-  const off = e => { if (!m.contains(e.target)) m._close(); };
-  m._close = () => { document.removeEventListener('click', off); m.style.pointerEvents = 'none'; dropClose(m, () => { g?.detach(); m.remove(); }); };
+  let off = null;
+  m._close = () => { if (m._gone) return; m._gone = true; if (off) document.removeEventListener('click', off); (LG ? LG.close(m) : Promise.resolve()).then(() => m.remove()); };
   m.onclick = e => { const b = e.target.closest('button'); if (b) { m._close(); items[b.dataset.i].fn(); } };
-  setTimeout(() => document.addEventListener('click', off), 0);
+  if (LG) { m.hidden = true; LG.open(m, { from: anchor, ...gOpts(), onClose: () => { if (!m._gone) { m._gone = true; setTimeout(() => m.remove(), 600); } } }); }
+  else { off = e => { if (!m.contains(e.target)) m._close(); }; setTimeout(() => document.addEventListener('click', off), 0); }
 }
 
 async function subscribe(btn, after) {
@@ -598,6 +581,7 @@ async function saveDialog(vid) {
       <form class="newpl" id="npForm"><label for="npName">新しい再生リスト</label><div class="copyrow"><input class="in" id="npName" maxlength="80" placeholder="名前"><select id="npVis" class="in sel"><option value="private">非公開</option><option value="public">公開</option></select><button class="btn main">作成</button></div></form>
       <div class="acts"><button class="btn" data-close>完了</button></div>`);
     $('[data-wl]', d).onchange = async e => { try { await api('/wl/' + vid, { method: 'POST', body: { on: e.target.checked } }); toast(e.target.checked ? '「後で見る」に保存しました' : '「後で見る」から外しました'); } catch (er) { toast(er.message); } };
+    if (LG) { try { const t = LG.toggle($$('.savelist input[type=checkbox]', d)); d.addEventListener('close', () => t.detach(), { once: true }); } catch (e) { console.warn('toggle', e); } }
     $$('[data-pl]', d).forEach(c => c.onchange = async () => { try { await api(`/playlists/${c.dataset.pl}/items`, { method: 'POST', body: { video: vid, on: c.checked } }); toast(c.checked ? '保存しました' : '外しました'); } catch (er) { toast(er.message); } });
     $('#npForm').onsubmit = async e => { e.preventDefault(); const name = $('#npName').value.trim(); if (!name) return; try { await api('/playlists', { method: 'POST', body: { name, vis: $('#npVis').value, video: vid } }); toast(`「${name}」に保存しました`); draw(); } catch (er) { toast(er.message); } };
   };
@@ -1125,8 +1109,9 @@ async function route() {
   if (!history.state?.keep) window.scrollTo(0, 0);
 }
 document.addEventListener('click', e => {
-  const menu = $('#menu'); if (menu && !menu.hidden && !menu.contains(e.target) && !e.target.closest('#meBtn')) hidePanel(menu);
-  const np = $('#npanel'); if (np && !np.hidden && !np.contains(e.target) && !e.target.closest('#bell')) hidePanel(np);
+  if (!LG) { const menu = $('#menu'); if (menu && !menu.hidden && !menu.contains(e.target) && !e.target.closest('#meBtn')) hidePanel(menu);
+    const np = $('#npanel'); if (np && !np.hidden && !np.contains(e.target) && !e.target.closest('#bell')) hidePanel(np); }
+  if (e.target.closest('#menu a, #npanel a')) hidePanel(e.target.closest('#menu, #npanel'));
   const inner = e.target.closest('[data-href]'); // カードの中のチャンネル名など
   if (inner) { e.preventDefault(); e.stopPropagation(); go(inner.dataset.href); return; }
   const a = e.target.closest('a[data-link]');

@@ -13,7 +13,7 @@
 - 自分の動画の編集・削除（管理者は全部の動画を編集・削除できる）
 - メンバー管理（管理者だけ）。外した人はすぐ入れなくなる
 - 保存容量の表示と上限。上限に達すると投稿できなくなるので、勝手に料金が発生しない
-- Liquid Glass（`public/liquid-glass.js` 1.1.0 の `LiquidGlass.attach`）：上のバー・検索欄・スマホの下のタブ・再生画面のボタン・ショートのボタン・メニュー・確認の小窓がガラスになる。Chrome系（Chrome / Edge / Brave / AndroidのChrome）は後ろが曲がって見え、Safari・Firefoxはぼかしだけ
+- Liquid Glass（`public/liquid-glass.js` 1.2.0）：上のバー・検索欄・再生画面のボタン・ショートのボタンは `attach`、メニュー・通知・確認の小窓は `open` / `close`、スマホの下のタブは `tabs`、シークバーは `slider`、保存先のチェックは `toggle`。動きは全部ライブラリのもので、サイト側では書いていない。Chrome系は後ろが曲がって見え、Safari・Firefoxはぼかしだけ
 
 ## 家サーバーモード（Tailscale）
 
