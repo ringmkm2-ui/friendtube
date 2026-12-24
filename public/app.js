@@ -74,14 +74,73 @@ function glass(el, o = {}) {
   } catch (e) { console.warn('glass', e); return null; }
 }
 const glassPage = (el, o) => { const h = glass(el, o); if (h) onLeave(() => h.detach()); return h; }; // ページを移ったら外す
-function toggleFull() {
-  const box = $('#player'), vid = $('#vid'); if (!box) return;
+/* liquid-glass.js の create() と同じばねの数字で、メニューを押したボタンから水滴のようにふくらませる
+   （幅 503/.72、高さ 503/.8、中身 190/1。小窓は 520/1） */
+const calmQ = matchMedia('(prefers-reduced-motion: reduce)');
+function springRun(el, specs, done) {
+  cancelAnimationFrame(el._sr);
+  const S = specs.map(([x, t, k, z]) => ({ x, t, k, z: calmQ.matches ? 1 : z, v: 0 }));
+  let last = performance.now();
+  const step = now => {
+    const d = Math.min(.05, (now - last) / 1000); last = now; let busy = false;
+    for (const s of S) {
+      const c = 2 * Math.sqrt(s.k) * s.z, n = Math.ceil(d / .004);
+      for (let i = 0; i < n; i++) { s.v += ((s.t - s.x) * s.k - s.v * c) * d / n; s.x += s.v * d / n; }
+      if (Math.abs(s.t - s.x) > .001 || Math.abs(s.v) > .01) busy = true; else { s.x = s.t; s.v = 0; }
+    }
+    done(S.map(s => s.x), !busy);
+    if (busy) el._sr = requestAnimationFrame(step);
+  };
+  el._sr = requestAnimationFrame(step);
+}
+function dropOpen(el, anchor) {
+  if (!LG || calmQ.matches) return;
+  const r = el.getBoundingClientRect(), a = anchor?.getBoundingClientRect?.();
+  const ox = a ? a.left + a.width / 2 - r.left : r.width / 2, oy = a ? a.top + a.height / 2 - r.top : 0;
+  el.style.transformOrigin = `${ox}px ${oy}px`;
+  el.classList.add('dropping');
+  springRun(el, [[.3, 1, 503, .72], [.3, 1, 503, .8], [0, 1, 190, 1]], ([w, h, q], end) => {
+    el.style.scale = `${w.toFixed(4)} ${h.toFixed(4)}`; el.style.setProperty('--q', q.toFixed(3));
+    if (end) { el.style.scale = ''; el.classList.remove('dropping'); }
+  });
+}
+function dropClose(el, done) {
+  if (!LG || calmQ.matches || el.hidden) return done();
+  el.classList.add('dropping');
+  springRun(el, [[1, .3, 503, 1], [1, .3, 503, 1], [1, 0, 700, 1]], ([w, h, q], end) => {
+    el.style.scale = `${w.toFixed(4)} ${h.toFixed(4)}`; el.style.setProperty('--q', q.toFixed(3)); el.style.opacity = Math.min(1, q * 2.5).toFixed(3);
+    if (end || q < .02) { cancelAnimationFrame(el._sr); el.style.scale = ''; el.style.opacity = ''; el.classList.remove('dropping'); done(); }
+  });
+}
+function popIn(el) { // 小窓: 少し大きいところから、ばねで落ち着く
+  if (!LG || calmQ.matches) return;
+  springRun(el, [[1.12, 1, 520, 1], [0, 1, 520, 1]], ([s, o]) => { el.style.scale = s.toFixed(4); el.style.opacity = Math.min(1, o).toFixed(3); if (o >= 1 && s === 1) { el.style.scale = ''; el.style.opacity = ''; } });
+}
+const showPanel = (el, anchor) => { el.hidden = false; dropOpen(el, anchor); };
+const hidePanel = el => { if (!el || el.hidden || el._closing) return; el._closing = 1; dropClose(el, () => { el.hidden = true; el._closing = 0; }); };
+function toggleFull(box = $('#player')) {
+  const vid = box?.querySelector('video'); if (!box) return;
   if (document.fullscreenElement) return document.exitFullscreen().catch(() => {});
   if (box.requestFullscreen) box.requestFullscreen().catch(() => {});
   else if (vid?.webkitEnterFullscreen) vid.webkitEnterFullscreen(); // iPhoneは画面全体のプレーヤーになる
 }
-function playerUI(vid, setCC) {
-  const box = $('#player'), tap = $('#ptap'), big = $('#gBig'), pl = $('#gPlay'), mute = $('#gMute'), tm = $('#gTime'), seek = $('#seek'), full = $('#gFull'), cc = $('#gCC'), fl = $('#pflash');
+/* ガラスの再生ボタン（再生画面と投稿画面のプレビューで共通） */
+const playerHTML = (cc = false) => LG ? `<div class="ptap"></div><div class="pflash"></div>
+  <div class="pui">
+    <button type="button" class="gb big" data-p="big" aria-label="再生">${icf('play')}</button>
+    <div class="pbot">
+      <div class="seek" aria-label="再生位置"><i class="sbuf"></i><i class="sfill"></i><i class="sknob"></i></div>
+      <div class="prow">
+        <button type="button" class="gb" data-p="play" aria-label="再生">${icf('play')}</button>
+        <div class="gcap"><button type="button" class="gbi" data-p="mute" aria-label="ミュート">${ic('vol')}</button><span class="gtime">0:00 / 0:00</span></div>
+        <span class="sp"></span>
+        <div class="gcap"><button type="button" class="gbi" data-p="speed" aria-label="再生速度">${ic('speed')}</button>${cc ? `<button type="button" class="gbi ${store.get('cc', false) ? 'on' : ''}" data-p="cc" aria-label="字幕">${ic('cc')}</button>` : ''}<button type="button" class="gbi" data-p="full" aria-label="全画面">${ic('full')}</button></div>
+      </div>
+    </div>
+  </div>` : '';
+function playerUI(box, vid, o = {}) {
+  const q = s => box.querySelector(s), tap = q('.ptap'), big = q('[data-p=big]'), pl = q('[data-p=play]'), mute = q('[data-p=mute]'), tm = q('.gtime'), seek = q('.seek'), full = q('[data-p=full]'), cc = q('[data-p=cc]'), fl = q('.pflash');
+  const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
   glassPage(big, { theme: 'dark' }); glassPage(pl, { theme: 'dark' }); $$('.gcap', box).forEach(e => glassPage(e, { theme: 'dark' }));
   let hideT = 0, seeking = false;
   const upd = () => { const p = vid.paused; pl.innerHTML = big.innerHTML = p ? icf('play') : icf('pause'); pl.setAttribute('aria-label', p ? '再生' : '一時停止'); big.setAttribute('aria-label', p ? '再生' : '一時停止'); box.classList.toggle('paused', p); if (!p) show(); };
@@ -99,9 +158,9 @@ function playerUI(vid, setCC) {
   vid.addEventListener('volumechange', vupd);
   big.onclick = pl.onclick = e => { e.stopPropagation(); toggle(); show(); };
   mute.onclick = () => { vid.muted = !vid.muted; show(); };
-  $('#gSp').onclick = e => { $('#spBtn').onclick({ currentTarget: e.currentTarget, stopPropagation() { e.stopPropagation(); } }); show(); };
-  if (cc) cc.onclick = () => { const on = !store.get('cc', false); setCC(on); cc.classList.toggle('on', on); show(); };
-  full.onclick = () => toggleFull();
+  q('[data-p=speed]').onclick = e => { e.stopPropagation(); if (o.speedMenu) o.speedMenu(e.currentTarget); else popMenu(e.currentTarget, SPEEDS.map(s => ({ text: s === 1 ? '標準' : s + 'x', on: vid.playbackRate === s, fn: () => { vid.playbackRate = s; } }))); show(); };
+  if (cc) cc.onclick = () => { const on = !store.get('cc', false); o.setCC?.(on); cc.classList.toggle('on', on); show(); };
+  full.onclick = () => toggleFull(box);
   const fsc = () => { const on = document.fullscreenElement === box; full.innerHTML = ic(on ? 'unfull' : 'full'); full.setAttribute('aria-label', on ? '全画面を終了' : '全画面'); box.classList.toggle('fs', on); };
   document.addEventListener('fullscreenchange', fsc); onLeave(() => document.removeEventListener('fullscreenchange', fsc));
   // 動画の上をタップ: マウスは再生/停止、指はボタンの出し入れ。指で2回タップすると左右で10秒もどる/すすむ
@@ -113,14 +172,15 @@ function playerUI(vid, setCC) {
     lastTap = now; clearTimeout(tapT);
     tapT = setTimeout(() => { box.classList.contains('ui') && !vid.paused ? box.classList.remove('ui') : show(); }, 260);
   });
-  tap.addEventListener('dblclick', e => { if (lastTap && Date.now() - lastTap < 400 && e.sourceCapabilities?.firesTouchEvents) return; toggleFull(); });
+  tap.addEventListener('dblclick', e => { if (lastTap && Date.now() - lastTap < 400 && e.sourceCapabilities?.firesTouchEvents) return; toggleFull(box); });
   box.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') show(); });
   box.addEventListener('mouseleave', () => { if (!vid.paused && !seeking) box.classList.remove('ui'); });
   // シークバー（指でもマウスでもなぞれる）
   const seekTo = e => { const r = seek.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); if (vid.duration) { vid.currentTime = f * vid.duration; tupd(); } };
-  seek.addEventListener('pointerdown', e => { seeking = true; seek.setPointerCapture(e.pointerId); seek.classList.add('drag'); seekTo(e); show(); });
+  const knob = q('.sknob'); let lens = null;
+  seek.addEventListener('pointerdown', e => { seeking = true; seek.setPointerCapture(e.pointerId); seek.classList.add('drag'); lens = glass(knob, { style: 'clear', theme: 'dark', press: false }); seekTo(e); show(); });
   seek.addEventListener('pointermove', e => { if (seeking) seekTo(e); });
-  const end = () => { if (!seeking) return; seeking = false; seek.classList.remove('drag'); show(); };
+  const end = () => { if (!seeking) return; seeking = false; seek.classList.remove('drag'); lens?.detach(); lens = null; show(); };
   seek.addEventListener('pointerup', end); seek.addEventListener('pointercancel', end);
   vid.addEventListener('error', () => box.classList.add('broken'));
   onLeave(() => { clearTimeout(hideT); clearTimeout(tapT); });
@@ -213,7 +273,7 @@ function dialog(html) {
   const d = $('#dlg');
   d.onclose = null; if (d.open) d.close(); // 前のダイアログを閉じてから開き直す
   d.innerHTML = html; d.showModal();
-  const g = glass(d, { blur: .9 }); if (g) d.addEventListener('close', () => g.detach(), { once: true });
+  const g = glass(d, { blur: .9 }); popIn(d); if (g) d.addEventListener('close', () => g.detach(), { once: true });
   d.onclick = e => { if (e.target === d) d.close(); };
   $$('[data-close]', d).forEach(b => b.onclick = () => d.close());
   return d;
@@ -274,17 +334,17 @@ function bindShell() {
   $('#sForm').onsubmit = e => { e.preventDefault(); const q = $('#sIn').value.trim(); if (q) go('/results?q=' + encodeURIComponent(q)); };
   $('#sOpen').onclick = () => { document.body.classList.add('searching'); $('#sIn').focus(); };
   $('#sIn').onblur = () => setTimeout(() => document.body.classList.remove('searching'), 150);
-  $('#meBtn').onclick = e => { e.stopPropagation(); $('#npanel').hidden = true; $('#menu').hidden = !$('#menu').hidden; };
-  $('#bell').onclick = e => { e.stopPropagation(); $('#menu').hidden = true; toggleNotifs(); };
+  $('#meBtn').onclick = e => { e.stopPropagation(); hidePanel($('#npanel')); const m = $('#menu'); m.hidden ? showPanel(m, e.currentTarget) : hidePanel(m); };
+  $('#bell').onclick = e => { e.stopPropagation(); hidePanel($('#menu')); toggleNotifs(e.currentTarget); };
   const side = () => { document.body.classList.toggle('navopen'); $('#scrim').hidden = !document.body.classList.contains('navopen'); };
   $('#burger').onclick = side; $('#scrim').onclick = side;
   const lo = $('#logout'); if (lo) lo.onclick = async () => { await fetch('/auth/logout', { method: 'POST' }); location.href = '/login'; };
 }
 const NTEXT = { video: '新しい動画を投稿しました', comment: 'があなたの動画にコメントしました', reply: 'があなたのコメントに返信しました', heart: 'があなたのコメントにハートを付けました', sub: 'があなたのチャンネルを登録しました' };
-async function toggleNotifs() {
+async function toggleNotifs(anchor) {
   const p = $('#npanel');
-  if (!p.hidden) { p.hidden = true; return; }
-  p.hidden = false; p.innerHTML = '<div class="np-head">通知</div><div class="loading small">読み込み中…</div>';
+  if (!p.hidden) { hidePanel(p); return; }
+  p.innerHTML = '<div class="np-head">通知</div><div class="loading small">読み込み中…</div>'; showPanel(p, anchor);
   try {
     const { notifications: ns } = await api('/notifications');
     p.innerHTML = `<div class="np-head">通知</div>` + (ns.length ? ns.map(n => `<a class="nitem ${n.read ? '' : 'new'}" href="${n.video ? '/watch/' + esc(n.video.id) : n.actor ? '/channel/' + esc(n.actor.key) : '/'}" data-link>
@@ -331,19 +391,7 @@ async function pageWatch(id, q) {
         <video id="vid" src="${esc(v.src)}" ${LG ? '' : 'controls'} playsinline preload="metadata" ${v.thumb ? `poster="${esc(v.thumb)}"` : ''}>
           ${v.captions ? `<track kind="subtitles" src="/api/videos/${esc(v.id)}/captions.vtt" srclang="ja" label="日本語" ${store.get('cc', false) ? 'default' : ''}>` : ''}
         </video>
-        ${LG ? `<div class="ptap" id="ptap"></div><div class="pflash" id="pflash"></div>
-        <div class="pui">
-          <button class="gb big" id="gBig" aria-label="再生">${icf('play')}</button>
-          <div class="pbot">
-            <div class="seek" id="seek" aria-label="再生位置"><i class="sbuf"></i><i class="sfill"></i><i class="sknob"></i></div>
-            <div class="prow">
-              <button class="gb" id="gPlay" aria-label="再生">${icf('play')}</button>
-              <div class="gcap"><button class="gbi" id="gMute" aria-label="ミュート">${ic('vol')}</button><span class="gtime" id="gTime">0:00 / 0:00</span></div>
-              <span class="sp"></span>
-              <div class="gcap"><button class="gbi" id="gSp" aria-label="再生速度">${ic('speed')}</button>${v.captions ? `<button class="gbi ${store.get('cc', false) ? 'on' : ''}" id="gCC" aria-label="字幕">${ic('cc')}</button>` : ''}<button class="gbi" id="gFull" aria-label="全画面">${ic('full')}</button></div>
-            </div>
-          </div>
-        </div>` : ''}
+        ${playerHTML(!!v.captions)}
         <div class="nextup" id="nextup" hidden></div>
       </div>
       <p class="err" id="playErr" hidden>このブラウザでは再生できない形式みたい。別のブラウザ（Safariなど）で開くか、投稿した人に「互換性優先」で撮り直してもらってね。</p>
@@ -439,7 +487,7 @@ function bindWatch(id, q) {
   const cc = $('#ccBtn');
   const setCC = on => { if (vid.textTracks[0]) vid.textTracks[0].mode = on ? 'showing' : 'hidden'; store.set('cc', on); cc?.classList.toggle('on', on); };
   if (cc) { cc.onclick = () => setCC(!store.get('cc', false)); vid.textTracks[0] && (vid.textTracks[0].mode = store.get('cc', false) ? 'showing' : 'hidden'); }
-  if (LG) playerUI(vid, setCC);
+  if (LG) playerUI($('#player'), vid, { setCC, speedMenu: a => $('#spBtn').onclick({ currentTarget: a, stopPropagation() {} }) });
 
   // 次の動画へ（自動再生）
   vid.addEventListener('ended', () => {
@@ -506,9 +554,9 @@ function popMenu(anchor, items) {
   const r = anchor.getBoundingClientRect(), up = r.bottom + 6 + m.offsetHeight > innerHeight - 8;
   m.style.top = Math.max(8, up ? r.top - 6 - m.offsetHeight : r.bottom + 6) + 'px';
   m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, r.right - m.offsetWidth)) + 'px';
-  const g = glass(m, { blur: .9 });
+  const g = glass(m, { blur: .9 }); dropOpen(m, anchor);
   const off = e => { if (!m.contains(e.target)) m._close(); };
-  m._close = () => { g?.detach(); m.remove(); document.removeEventListener('click', off); };
+  m._close = () => { document.removeEventListener('click', off); m.style.pointerEvents = 'none'; dropClose(m, () => { g?.detach(); m.remove(); }); };
   m.onclick = e => { const b = e.target.closest('button'); if (b) { m._close(); items[b.dataset.i].fn(); } };
   setTimeout(() => document.addEventListener('click', off), 0);
 }
@@ -874,7 +922,7 @@ function pageUpload() {
       <div style="font-weight:600;margin-top:8px">動画ファイルを選ぶ</div><p>ここにドラッグ＆ドロップでもOK<br><span style="white-space:nowrap">1本 ${size(Math.min(me.maxUpload, Math.max(0, me.usage.limit - me.usage.used)))} まで</span> ・ 縦長で60秒以下ならショートになる</p></div>
       <input type="file" id="file" accept="video/*" hidden></div>
     <form id="upForm" hidden><div class="up">
-      <div><video id="pv" controls playsinline muted></video>
+      <div><div class="player pvbox" id="pvbox"><video id="pv" ${LG ? '' : 'controls'} playsinline muted></video>${playerHTML()}</div>
         <div class="thumbpick"><canvas id="tc" width="640" height="360"></canvas><div><button type="button" class="btn" id="tBtn">今の場面をサムネにする</button><p class="hint" id="fInfo"></p></div></div></div>
       <div><label for="uT">タイトル</label><input class="in" id="uT" maxlength="100" required>
         <label for="uD">説明（なくてもOK。「0:00 はじめ」のように書くとチャプターになる）</label><textarea id="uD" maxlength="5000"></textarea>
@@ -911,6 +959,7 @@ function choose(file) {
   $('#fInfo').textContent = `${file.name}（${size(file.size)}）`;
   const pv = $('#pv');
   pv.src = up.url;
+  if (LG && !pv._ui) { pv._ui = 1; playerUI($('#pvbox'), pv); }
   pv.onloadedmetadata = () => {
     up.duration = Math.round(pv.duration) || 0; up.w = pv.videoWidth; up.h = pv.videoHeight;
     const c = $('#tc'); // 縦の動画はサムネも縦にする
@@ -1076,8 +1125,8 @@ async function route() {
   if (!history.state?.keep) window.scrollTo(0, 0);
 }
 document.addEventListener('click', e => {
-  const menu = $('#menu'); if (menu && !menu.hidden && !menu.contains(e.target) && !e.target.closest('#meBtn')) menu.hidden = true;
-  const np = $('#npanel'); if (np && !np.hidden && !np.contains(e.target) && !e.target.closest('#bell')) np.hidden = true;
+  const menu = $('#menu'); if (menu && !menu.hidden && !menu.contains(e.target) && !e.target.closest('#meBtn')) hidePanel(menu);
+  const np = $('#npanel'); if (np && !np.hidden && !np.contains(e.target) && !e.target.closest('#bell')) hidePanel(np);
   const inner = e.target.closest('[data-href]'); // カードの中のチャンネル名など
   if (inner) { e.preventDefault(); e.stopPropagation(); go(inner.dataset.href); return; }
   const a = e.target.closest('a[data-link]');
