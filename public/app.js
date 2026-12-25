@@ -91,7 +91,9 @@ function ambient(vid, c) {
 function toggleFull(box = $('#player')) {
   const vid = box?.querySelector('video'); if (!box) return;
   if (document.fullscreenElement) return document.exitFullscreen().catch(() => {});
-  if (box.requestFullscreen) box.requestFullscreen().catch(() => {});
+  // 動画の向きに画面を合わせる（横動画なら横向き）。全画面をやめるとブラウザが元に戻す
+  const turn = () => { if (!vid?.videoWidth || !matchMedia('(pointer:coarse)').matches) return; try { screen.orientation.lock(vid.videoWidth >= vid.videoHeight ? 'landscape' : 'portrait').catch(() => {}); } catch (e) {} };
+  if (box.requestFullscreen) box.requestFullscreen().then(turn).catch(() => {});
   else if (vid?.webkitEnterFullscreen) vid.webkitEnterFullscreen(); // iPhoneは画面全体のプレーヤーになる
 }
 /* ガラスの再生ボタン（再生画面と投稿画面のプレビューで共通） */
@@ -732,7 +734,8 @@ async function pageShorts(id) {
   return `<div class="shorts" id="shorts">${list.map(v => `<section class="short" data-id="${esc(v.id)}">
     <div class="sframe"><video playsinline loop preload="none" ${v.thumb ? `poster="${esc(v.thumb)}"` : ''}></video>
       <button class="smute" aria-label="音を出す">🔇 タップで音を出す</button>
-      <div class="sinfo"><a href="/channel/${esc(v.by.key)}" data-link class="ochan">${avatar(v.by, 'av sm')}<b>@${esc(v.by.name)}</b></a><p>${esc(v.title)}</p></div></div>
+      <div class="sinfo"><a href="/channel/${esc(v.by.key)}" data-link class="ochan">${avatar(v.by, 'av sm')}<b>@${esc(v.by.name)}</b></a><p>${esc(v.title)}</p></div>
+      <span class="stime" hidden></span><div class="sseek"><input type="range" min="0" max="1" step="any" value="0" aria-label="再生位置"></div></div>
     <div class="sacts">
       <button class="sact" data-a="like"><span class="sic">${ic('like')}</span><small>${num(v.likes)}</small></button>
       <button class="sact" data-a="comments"><span class="sic">${ic('comment')}</span><small>${num(v.comments)}</small></button>
@@ -740,6 +743,19 @@ async function pageShorts(id) {
       <button class="sact" data-a="save"><span class="sic">${ic('save')}</span><small>保存</small></button>
       <a class="sact" href="/watch/${esc(v.id)}" data-link><span class="sic">${ic('play')}</span><small>通常</small></a>
     </div></section>`).join('')}</div>`;
+}
+/* ショートのシークバー。表示中の動画だけ動かす。戻り値を呼ぶと外れる */
+function shortSeek(sec) {
+  const vid = sec.querySelector('video'), rng = $('.sseek input', sec), tm = $('.stime', sec), ac = new AbortController(), s = { signal: ac.signal };
+  let sl = null, raf = 0, seeking = false;
+  if (LG) { try { sl = LG.slider(rng, { color: '#ffffff' }); } catch (e) { console.warn('slider', e); } }
+  const tick = () => { raf = requestAnimationFrame(tick); if (!seeking && vid.duration && !vid.paused) { rng.value = vid.currentTime / vid.duration; sl?.update(); } };
+  tick();
+  rng.addEventListener('pointerdown', () => { seeking = true; }, s);
+  rng.addEventListener('input', () => { if (!vid.duration) return; vid.currentTime = rng.value * vid.duration; tm.hidden = false; tm.textContent = `${dur(vid.currentTime)} / ${dur(vid.duration)}`; }, s);
+  const end = () => { seeking = false; tm.hidden = true; };
+  rng.addEventListener('change', end, s); addEventListener('pointerup', end, s); addEventListener('pointercancel', end, s);
+  return () => { cancelAnimationFrame(raf); ac.abort(); sl?.detach(); tm.hidden = true; };
 }
 function bindShorts() {
   const root = $('#shorts'); if (!root) return;
@@ -750,11 +766,12 @@ function bindShorts() {
       if (!vid.src) { const d = await api('/videos/' + id + (viewed.has(id) ? '' : '?view=1')).catch(() => null); viewed.add(id); if (d) { vid.src = d.video.src; sec._v = d.video; } }
       vid.muted = !unmuted; vid.play().catch(() => {});
       history.replaceState(null, '', '/shorts/' + id);
+      if (!sec._s && root.isConnected) sec._s = shortSeek(sec);
       if (!sec._g) { const onVideo = matchMedia('(max-width:700px)').matches; sec._g = $$('.sic', sec).map(el => glass(el, { press: true, theme: onVideo ? 'dark' : glassTheme() })); }
-    } else { vid.pause(); sec._g?.forEach(h => h?.detach()); sec._g = null; }
+    } else { vid.pause(); sec._s?.(); sec._s = null; sec._g?.forEach(h => h?.detach()); sec._g = null; }
   }), { threshold: [0, 0.6, 1] });
   $$('.short', root).forEach(s => io.observe(s));
-  onLeave(() => { io.disconnect(); $$('.short', root).forEach(s => { s._g?.forEach(h => h?.detach()); s._g = null; }); $$('.short video', root).forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); }); });
+  onLeave(() => { io.disconnect(); $$('.short', root).forEach(s => { s._s?.(); s._s = null; s._g?.forEach(h => h?.detach()); s._g = null; }); $$('.short video', root).forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); }); });
   root.onclick = async e => {
     const sec = e.target.closest('.short'); if (!sec) return;
     const vid = sec.querySelector('video'), id = sec.dataset.id;
