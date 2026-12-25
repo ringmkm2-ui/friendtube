@@ -244,9 +244,9 @@ function dialog(html) {
   if (!LG) { if (d.open) realClose.call(d); d.innerHTML = html; d.showModal(); }
   else {
     // 閉じる動きは open/close に任せる。閉じ終わってから本当に閉じる
-    if (!d._lg) { d._lg = 1; d.close = function (v) { if (!this.open || this._closing) return; this._closing = true; LG.close(this).then(() => { if (this._closing) { this._closing = false; realClose.call(this, v); } }); };
+    if (!d._lg) { d._lg = 1; d.close = function (v) { if (!this.open || this._closing) return; this._closing = true; this.classList.add('closing'); LG.close(this).then(() => { if (this._closing) { this._closing = false; this.classList.remove('closing'); realClose.call(this, v); } }); };
       d.addEventListener('cancel', e => { e.preventDefault(); d.close(); }); }
-    const wasOpen = d.open && !d._closing; d._closing = false;
+    const wasOpen = d.open && !d._closing; d._closing = false; d.classList.remove('closing');
     d.innerHTML = html;
     if (!d.open) d.showModal();
     if (!wasOpen) LG.open(d, { kind: 'alert', dim: 0, ...gOpts() });
@@ -298,24 +298,32 @@ function shell(content, opt = {}) {
     </nav>
     <div class="scrim" id="scrim" hidden></div>
     <main id="main" class="${opt.cls || ''}">${content}</main>
-  </div>
-  <nav class="bottomnav" aria-label="メインメニュー">
-    ${navItem(NAV[0])}${navItem(NAV[1])}
-    <a href="/upload" data-link class="plusbtn" aria-label="作成">${ic('plus')}</a>
-    ${navItem(NAV[2])}
-    <a href="/you" data-link class="${p === '/you' ? 'on' : ''}">${avatar(me.channel, 'av xs')}<span>マイページ</span></a>
-  </nav>`;
+  </div>`;
+}
+/* 下のタブ: ページを移っても作り直さない（作り直すと、押した時の水滴の動きが途中で消える） */
+let bnav = null, bnavTabs = null;
+const navIndex = p => p === '/' ? 0 : /^\/shorts(\/|$)/.test(p) ? 1 : p === '/upload' ? 2 : p === '/feed/subscriptions' ? 3 : p === '/you' ? 4 : -1;
+function syncNav() {
+  const i = navIndex(location.pathname), av = avatar(me.channel, 'av xs');
+  if (!bnav) {
+    const item = ([h, n, t]) => `<a href="${h}" data-link>${ic(n)}<span>${t}</span></a>`;
+    bnav = document.createElement('nav'); bnav.className = 'bottomnav'; bnav.setAttribute('aria-label', 'メインメニュー');
+    bnav.innerHTML = item(NAV[0]) + item(NAV[1]) + `<a href="/upload" data-link class="plusbtn" aria-label="作成">${ic('plus')}</a>` + item(NAV[2]) + `<a href="/you" data-link><span class="navav"></span><span>マイページ</span></a>`;
+    $('#app').after(bnav);
+    if (LG) { glass(bnav, { press: false }); try { bnavTabs = LG.tabs(bnav, { index: Math.max(0, i) }); } catch (e) { console.warn('tabs', e); } }
+  }
+  if (bnav._av !== av) { bnav._av = av; $('.navav', bnav).innerHTML = av; }
+  // 動画やチャンネルのページでは、来る前のタブを選んだままにする
+  if (i >= 0) { if (bnavTabs && bnavTabs.index !== i) bnavTabs.go(i); [...bnav.children].forEach((a, n) => a.classList.toggle('on', n === i)); }
 }
 function bindShell() {
   glassPage($('header.top')); glassPage($('#sForm'), { style: 'clear' });
-  const bn = $('.bottomnav');
-  if (LG) { try { const t = LG.tabs(bn, { index: Math.max(0, [...bn.children].findIndex(a => a.classList.contains('on'))), glass: { theme: glassTheme() } }); onLeave(() => t.detach()); } catch (e) { console.warn('tabs', e); } }
+  syncNav();
   $('#sForm').onsubmit = e => { e.preventDefault(); const q = $('#sIn').value.trim(); if (q) go('/results?q=' + encodeURIComponent(q)); };
   $('#sOpen').onclick = () => { document.body.classList.add('searching'); $('#sIn').focus(); };
   $('#sIn').onblur = () => setTimeout(() => document.body.classList.remove('searching'), 150);
   $('#meBtn').onclick = e => { e.stopPropagation(); hidePanel($('#npanel')); const m = $('#menu'); m.hidden ? showPanel(m, e.currentTarget) : hidePanel(m); };
   $('#bell').onclick = e => { e.stopPropagation(); hidePanel($('#menu')); toggleNotifs(e.currentTarget); };
-  onLeave(() => { for (const id of ['#menu', '#npanel']) { const el = $(id); if (el && !el.hidden) { el.hidden = true; } } });
   const side = () => { document.body.classList.toggle('navopen'); $('#scrim').hidden = !document.body.classList.contains('navopen'); };
   $('#burger').onclick = side; $('#scrim').onclick = side;
   const lo = $('#logout'); if (lo) lo.onclick = async () => { await fetch('/auth/logout', { method: 'POST' }); location.href = '/login'; };
@@ -1073,11 +1081,13 @@ async function bindMembers() {
 
 /* ================= ルーター ================= */
 const busy = () => { if (up?.sending) { toast('アップロード中は別のページに移れない。終わるまで待ってね'); return true; } return false; };
-function go(path) { if (busy()) return; history.pushState(null, '', path); route(); }
+function go(path) { if (busy()) { syncNav(); return; } history.pushState(null, '', path); route(); }
 async function refreshMe() { me = await api('/me'); }
 let routing = 0;
 async function route() {
   const my = ++routing;
+  // 開いているメニューは、閉じる動きが終わってから画面を入れ替える
+  const closing = Promise.race([Promise.all(['#menu', '#npanel'].map(id => hidePanel($(id)))), new Promise(ok => setTimeout(ok, 600))]);
   cleanupFns.splice(0).forEach(fn => { try { fn(); } catch (e) {} });
   $$('.pop').forEach(x => x._close ? x._close() : x.remove());
   if ($('#dlg').open) $('#dlg').close();
@@ -1101,6 +1111,7 @@ async function route() {
   } catch (e) {
     html = `<div class="empty"><strong>${esc(e.message)}</strong><a class="btn" href="/" data-link>ホームへ</a></div>`;
   }
+  await closing;
   if (my !== routing) return; // 途中で別のページに移った
   app.innerHTML = shell(html, opt);
   document.body.dataset.page = p.split('/')[1] || 'home';
