@@ -644,3 +644,9 @@ html{-webkit-tap-highlight-color:transparent}
  .prow{position:relative}
 }
 @media(max-width:700px){.gb.big{width:56px;height:56px;margin:-28px 0 0 -28px}.gb.big .ic{width:26px;height:26px}}
+
+/* 歯車の設定メニュー */
+.pop .popt{margin:0;display:flex;align-items:center;gap:14px;padding:0 12px;min-height:46px;font-size:14px;font-weight:500;cursor:pointer}
+.pop:has(.popt){min-width:264px}
+.pop:has(.popt) button{min-height:46px}
+.pval{margin-left:auto;color:var(--sub);display:flex;align-items:center}

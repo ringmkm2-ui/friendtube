@@ -10,6 +10,7 @@ const logo = `<svg class="lg" viewBox="0 0 32 22" aria-hidden="true"><rect width
 const store = { get(k, d) { try { const v = localStorage.getItem('ft-' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('ft-' + k, JSON.stringify(v)); } catch (e) {} } };
 
 const P = {
+  gear: 'M10.2 5.3L10.4 2.7L13.6 2.7L13.8 5.3L15.4 6.0L17.4 4.3L19.7 6.6L18.0 8.6L18.7 10.2L21.3 10.4L21.3 13.6L18.7 13.8L18.0 15.4L19.7 17.4L17.4 19.7L15.4 18.0L13.8 18.7L13.6 21.3L10.4 21.3L10.2 18.7L8.6 18.0L6.6 19.7L4.3 17.4L6.0 15.4L5.3 13.8L2.7 13.6L2.7 10.4L5.3 10.2L6.0 8.6L4.3 6.6L6.6 4.3L8.6 6.0zM12 8.9a3.1 3.1 0 1 0 0 6.2 3.1 3.1 0 0 0 0-6.2z',
   home: 'M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z',
   shorts: 'M10 8.5v7l5.5-3.5zM8.5 2.8l9 4.6a4 4 0 0 1 .4 6.9l-1.6 1 1.6.8a4 4 0 0 1-3.5 7.2l-9-4.6a4 4 0 0 1-.4-6.9l1.6-1-1.6-.8a4 4 0 0 1 3.5-7.2z',
   subs: 'M4 6h16M6 3h12M3 9h18v12H3zM10 12v6l5-3z',
@@ -94,7 +95,7 @@ function toggleFull(box = $('#player')) {
   else if (vid?.webkitEnterFullscreen) vid.webkitEnterFullscreen(); // iPhoneは画面全体のプレーヤーになる
 }
 /* ガラスの再生ボタン（再生画面と投稿画面のプレビューで共通） */
-const playerHTML = (cc = false) => LG ? `<div class="ptap"></div><div class="pflash"></div>
+const playerHTML = (cc = false, gear = false) => LG ? `<div class="ptap"></div><div class="pflash"></div>
   <div class="pui">
     <button type="button" class="gb big" data-p="big" aria-label="再生">${icf('play')}</button>
     <div class="pbot">
@@ -103,7 +104,7 @@ const playerHTML = (cc = false) => LG ? `<div class="ptap"></div><div class="pfl
         <button type="button" class="gb" data-p="play" aria-label="再生">${icf('play')}</button>
         <div class="gcap"><button type="button" class="gbi" data-p="mute" aria-label="ミュート">${ic('vol')}</button><span class="gtime">0:00 / 0:00</span></div>
         <span class="sp"></span>
-        <div class="gcap"><button type="button" class="gbi" data-p="speed" aria-label="再生速度">${ic('speed')}</button>${cc ? `<button type="button" class="gbi ${store.get('cc', false) ? 'on' : ''}" data-p="cc" aria-label="字幕">${ic('cc')}</button>` : ''}<button type="button" class="gbi" data-p="full" aria-label="全画面">${ic('full')}</button></div>
+        <div class="gcap"><button type="button" class="gbi" data-p="speed" aria-label="${gear ? '設定' : '再生速度'}">${ic(gear ? 'gear' : 'speed')}</button>${cc ? `<button type="button" class="gbi ${store.get('cc', false) ? 'on' : ''}" data-p="cc" aria-label="字幕">${ic('cc')}</button>` : ''}<button type="button" class="gbi" data-p="full" aria-label="全画面">${ic('full')}</button></div>
       </div>
     </div>
   </div>` : '';
@@ -119,7 +120,7 @@ function playerUI(box, vid, o = {}) {
     if (!seeking) { rng.value = d ? Math.round(Math.min(1, t / d) * 1000) : 0; sl?.update(); }
   };
   const vupd = () => { mute.innerHTML = ic(vid.muted || vid.volume === 0 ? 'mute' : 'vol'); };
-  const show = () => { box.classList.add('ui'); clearTimeout(hideT); hideT = setTimeout(() => { if (!vid.paused && !seeking && !$('.pop')) box.classList.remove('ui'); }, 2800); };
+  const show = () => { box.classList.add('ui'); clearTimeout(hideT); hideT = setTimeout(() => { if ($('.pop')) return show(); if (!vid.paused && !seeking) box.classList.remove('ui'); }, 2800); };
   const flash = s => { fl.textContent = s; fl.classList.remove('on'); void fl.offsetWidth; fl.classList.add('on'); };
   const toggle = () => { vid.paused ? vid.play().catch(() => {}) : vid.pause(); };
   ['play', 'pause'].forEach(n => vid.addEventListener(n, upd));
@@ -127,7 +128,7 @@ function playerUI(box, vid, o = {}) {
   vid.addEventListener('volumechange', vupd);
   big.onclick = pl.onclick = e => { e.stopPropagation(); toggle(); show(); };
   mute.onclick = () => { vid.muted = !vid.muted; show(); };
-  q('[data-p=speed]').onclick = e => { e.stopPropagation(); if (o.speedMenu) o.speedMenu(e.currentTarget); else popMenu(e.currentTarget, SPEEDS.map(s => ({ text: s === 1 ? '標準' : s + 'x', on: vid.playbackRate === s, fn: () => { vid.playbackRate = s; } }))); show(); };
+  q('[data-p=speed]').onclick = e => { e.stopPropagation(); if (o.settings) o.settings(e.currentTarget); else popMenu(e.currentTarget, SPEEDS.map(s => ({ text: s === 1 ? '標準' : s + 'x', on: vid.playbackRate === s, fn: () => { vid.playbackRate = s; } }))); show(); };
   if (cc) cc.onclick = () => { const on = !store.get('cc', false); o.setCC?.(on); cc.classList.toggle('on', on); show(); };
   full.onclick = () => toggleFull(box);
   const fsc = () => { const on = document.fullscreenElement === box; full.innerHTML = ic(on ? 'unfull' : 'full'); full.setAttribute('aria-label', on ? '全画面を終了' : '全画面'); box.classList.toggle('fs', on); };
@@ -380,7 +381,7 @@ async function pageWatch(id, q) {
         <video id="vid" src="${esc(v.src)}" ${LG ? '' : 'controls'} playsinline preload="metadata" ${v.thumb ? `poster="${esc(v.thumb)}"` : ''}>
           ${v.captions ? `<track kind="subtitles" src="/api/videos/${esc(v.id)}/captions.vtt" srclang="ja" label="日本語" ${store.get('cc', false) ? 'default' : ''}>` : ''}
         </video>
-        ${playerHTML(!!v.captions)}
+        ${playerHTML(!!v.captions, true)}
         <div class="nextup" id="nextup" hidden></div>
       </div>
       <p class="err" id="playErr" hidden>このブラウザでは再生できない形式みたい。別のブラウザ（Safariなど）で開くか、投稿した人に「互換性優先」で撮り直してもらってね。</p>
@@ -461,10 +462,8 @@ function bindWatch(id, q) {
   if ($('#desc .dtext').scrollHeight < 70 && !W.chs.length) { $('#desc').classList.remove('collapsed'); $('#moreBtn').hidden = true; }
 
   // プレーヤーのボタン
-  $('#spBtn').onclick = e => {
-    e.stopPropagation();
-    popMenu(e.currentTarget, speeds.map(s => ({ text: s === 1 ? '標準' : s + 'x', on: vid.playbackRate === s, fn: () => setSpeed(s) })));
-  };
+  const speedMenu = a => popMenu(a, speeds.map(s => ({ text: s === 1 ? '標準' : s + 'x', on: vid.playbackRate === s, fn: () => setSpeed(s) })));
+  $('#spBtn').onclick = e => { e.stopPropagation(); speedMenu(e.currentTarget); };
   $('#loopBtn').onclick = () => { vid.loop = !vid.loop; $('#loopBtn').classList.toggle('on', vid.loop); toast(vid.loop ? 'ループ再生オン' : 'ループ再生オフ'); };
   $('#apBtn').onclick = () => { const on = !store.get('autoplay', true); store.set('autoplay', on); $('#apBtn').classList.toggle('on', on); toast(on ? '自動再生オン' : '自動再生オフ'); };
   $('#pipBtn').onclick = async () => {
@@ -477,7 +476,16 @@ function bindWatch(id, q) {
   const setCC = on => { if (vid.textTracks[0]) vid.textTracks[0].mode = on ? 'showing' : 'hidden'; store.set('cc', on); cc?.classList.toggle('on', on); };
   if (cc) { cc.onclick = () => setCC(!store.get('cc', false)); vid.textTracks[0] && (vid.textTracks[0].mode = store.get('cc', false) ? 'showing' : 'hidden'); }
   ambient(vid, $('#amb'));
-  if (LG) playerUI($('#player'), vid, { setCC, speedMenu: a => $('#spBtn').onclick({ currentTarget: a, stopPropagation() {} }) });
+  // 歯車の設定。下のボタンと同じものを押すので、表示がずれない
+  const settings = a => popMenu(a, [
+    { text: 'ループ再生', icon: 'loop', check: true, on: vid.loop, fn: () => $('#loopBtn').click() },
+    { text: '自動再生', icon: 'play', check: true, on: store.get('autoplay', true), fn: () => $('#apBtn').click() },
+    ...(cc ? [{ text: '字幕', icon: 'cc', check: true, on: store.get('cc', false), fn: () => { cc.click(); $('#player [data-p=cc]')?.classList.toggle('on', store.get('cc', false)); } }] : []),
+    { text: '再生速度', icon: 'speed', value: $('#spTxt').textContent, fn: () => speedMenu(a) },
+    ...($('#thBtn').offsetParent && !document.fullscreenElement ? [{ text: 'シアターモード', icon: 'theater', check: true, on: store.get('theater', false), fn: () => $('#thBtn').click() }] : []),
+    ...($('#pipBtn').hidden ? [] : [{ text: 'ミニプレーヤー', icon: 'pip', fn: () => $('#pipBtn').click() }])
+  ]);
+  if (LG) playerUI($('#player'), vid, { setCC, settings });
 
   // 次の動画へ（自動再生）
   vid.addEventListener('ended', () => {
@@ -536,19 +544,27 @@ function nextVideo() {
 }
 const goNext = nx => go('/watch/' + nx.id + (W.pl ? '?list=' + encodeURIComponent(W.listId) : ''));
 
+let popGone = null; // 前のメニューが閉じ終わる合図。閉じる途中に同じボタンから開くと、ボタンの大きさが戻らなくなるので待つ
 function popMenu(anchor, items) {
   $$('.pop').forEach(x => x._close ? x._close() : x.remove());
+  if (LG && popGone) { popGone.then(() => { if (anchor.isConnected) popMenu(anchor, items); }); return; }
   const m = document.createElement('div'); m.className = 'pop';
-  m.innerHTML = items.map((it, i) => `<button type="button" data-i="${i}" class="${it.on ? 'on' : ''} ${it.danger ? 'danger' : ''}">${it.icon ? ic(it.icon) : ''}<span>${esc(it.text)}</span>${it.on ? ic('check', 'ck') : ''}</button>`).join('');
+  m.innerHTML = items.map((it, i) => it.check
+    ? `<label class="popt">${it.icon ? ic(it.icon) : ''}<span>${esc(it.text)}</span><span class="pval"><input type="checkbox" data-i="${i}" ${it.on ? 'checked' : ''}></span></label>`
+    : `<button type="button" data-i="${i}" class="${it.on ? 'on' : ''} ${it.danger ? 'danger' : ''}">${it.icon ? ic(it.icon) : ''}<span>${esc(it.text)}</span>${it.value ? `<span class="pval">${esc(it.value)} ›</span>` : ''}${it.on ? ic('check', 'ck') : ''}</button>`).join('');
   (document.fullscreenElement || document.body).append(m);
+  const checks = $$('input[type=checkbox]', m); let sw = null;
+  if (LG && checks.length) { try { sw = LG.toggle(checks); } catch (e) { console.warn('toggle', e); } }
+  checks.forEach(c => { c.onchange = () => items[c.dataset.i].fn(); });
   // 開いた時の位置と大きさを先に決める
   const r = anchor.getBoundingClientRect(), up = r.bottom + 6 + m.offsetHeight > innerHeight - 8;
   m.style.top = Math.max(8, up ? r.top - 6 - m.offsetHeight : r.bottom + 6) + 'px';
   m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, r.right - m.offsetWidth)) + 'px';
   let off = null;
-  m._close = () => { if (m._gone) return; m._gone = true; if (off) document.removeEventListener('click', off); (LG ? LG.close(m) : Promise.resolve()).then(() => m.remove()); };
+  const finish = () => { const g = (LG ? LG.close(m) : Promise.resolve()).then(() => { sw?.detach(); m.remove(); if (popGone === g) popGone = null; }); popGone = g; };
+  m._close = () => { if (m._gone) return; m._gone = true; if (off) document.removeEventListener('click', off); finish(); };
   m.onclick = e => { const b = e.target.closest('button'); if (b) { m._close(); items[b.dataset.i].fn(); } };
-  if (LG) { m.hidden = true; LG.open(m, { from: anchor, ...gOpts(), onClose: () => { if (!m._gone) { m._gone = true; setTimeout(() => m.remove(), 600); } } }); }
+  if (LG) { m.hidden = true; LG.open(m, { from: anchor, ...gOpts(), onClose: () => { if (!m._gone) { m._gone = true; finish(); } } }); }
   else { off = e => { if (!m.contains(e.target)) m._close(); }; setTimeout(() => document.addEventListener('click', off), 0); }
 }
 
