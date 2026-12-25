@@ -352,7 +352,7 @@ app.use((req, res, next) => {
 const smallJson = express.json({ limit: '50kb' });
 app.use((req, res, next) => req.path.endsWith('/captions') ? next() : smallJson(req, res, next)); // 字幕だけは大きめを許す
 
-const page = (title, body) => `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="stylesheet" href="/app.css"></head><body class="center"><div class="box">${body}</div></body></html>`;
+const page = (title, body) => `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="stylesheet" href="/app.css"></head><body class="center"><div class="box">${body}</div><script>navigator.serviceWorker?.register('/sw.js').catch(()=>{})</script></body></html>`;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const logo = `<svg class="lg" viewBox="0 0 32 22" aria-hidden="true"><rect width="32" height="22" rx="6" fill="#ff2d2d"/><path d="M13 6.5v9l7.5-4.5z" fill="#fff"/></svg>`;
 
@@ -453,6 +453,7 @@ if (store.mount) store.mount(app);
 /* ---------- 画面（1ページのアプリ。/api 以外は全部 index.html） ---------- */
 app.get('/app.css', (req, res) => res.sendFile(path.join(__dirname, 'public', 'app.css')));
 app.get('/liquid-glass.js', (req, res) => res.sendFile(path.join(__dirname, 'public', 'liquid-glass.js'))); // ガラスの部品（中身は見た目だけ）
+app.get('/sw.js', (req, res) => { res.set('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'public', 'sw.js')); }); // サーバーが寝てる時の待ち画面
 app.get('/app.js', (req, res) => {
   if (!sessionUser(req)) return res.status(401).end();
   res.sendFile(path.join(__dirname, 'public', 'app.js'));

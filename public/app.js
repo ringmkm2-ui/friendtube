@@ -1163,5 +1163,6 @@ document.addEventListener('click', e => {
 });
 addEventListener('popstate', () => { if (busy()) { history.pushState(null, '', '/upload'); return; } route(); });
 
+navigator.serviceWorker?.register('/sw.js').catch(() => {}); // サーバーが寝てる時の待ち画面
 refreshMe().then(route).catch(e => { $('#app').innerHTML = `<div class="empty"><strong>${esc(e.message)}</strong></div>`; });
 }
