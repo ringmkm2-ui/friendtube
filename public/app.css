@@ -245,7 +245,7 @@ body.navopen .sidenav{transform:none!important}
 .shorts{height:calc(100svh - var(--hdr) - env(safe-area-inset-top,0px) - var(--bnav));overflow-y:auto;scroll-snap-type:y mandatory;scrollbar-width:none}
 .short{height:100%;scroll-snap-align:start;scroll-snap-stop:always;display:flex;justify-content:center;align-items:flex-end;gap:16px;padding:16px 0}
 .sframe{position:relative;height:100%;aspect-ratio:9/16;max-width:100%;border-radius:12px;overflow:hidden;background:#000}
-.sframe video{width:100%;height:100%;object-fit:cover;display:block}
+.sframe video{width:100%;height:100%;object-fit:contain;display:block}
 .smute{position:absolute;top:16px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.6);color:#fff;border:0;border-radius:18px;padding:8px 14px;cursor:pointer;font-size:13px}
 .sinfo{position:absolute;left:0;right:0;bottom:0;padding:48px 16px 16px;background:linear-gradient(transparent,rgba(0,0,0,.65));color:#fff}
 .sinfo .ochan b{font-size:14px}

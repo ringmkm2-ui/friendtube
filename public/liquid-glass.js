@@ -554,7 +554,7 @@ function attach(target,o0={}){
  let O={style:'glass',theme:'light',press:'auto',...o0},id=null,F=null,raf=0,last=0,on=false,gone=false,w=0,h=0,key='';const S=el.style,keep={};for(const k of['backdropFilter','webkitBackdropFilter','boxShadow','backgroundColor','backgroundImage','scale','translate','willChange'])keep[k]=S[k];
  const p={x:0,v:0,t:0},mxy=[{x:0,v:0,t:0},{x:0,v:0,t:0}],calm=matchMedia('(prefers-reduced-motion:reduce)');let sx=0,sy=0;
  const tintOf=()=>{if(O.style==='prominent'||O.color){const c=O.color||'blue',d=O.theme==='dark';if(SYS[c])return hex(SYS[c][d?1:0]);if(Array.isArray(c))return c;if(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c))return hex(c);throw err('BAD_COLOR','色がわかりません: '+c)}return null};
- function build(force){if(gone)return;w=el.offsetWidth;h=el.offsetHeight;if(!w||!h)return;const cs=getComputedStyle(el),R=['TopLeft','TopRight','BottomRight','BottomLeft'].map(k=>{const v=cs['border'+k+'Radius'].split(' ')[0];return Math.min(v.endsWith('%')?parseFloat(v)/100*Math.min(w,h):parseFloat(v)||0,w/2,h/2)});
+ function build(force){if(gone)return;w=el.offsetWidth;h=el.offsetHeight;if(!w||!h)return;const cs=getComputedStyle(el),R=O.radii||['TopLeft','TopRight','BottomRight','BottomLeft'].map(k=>{const v=cs['border'+k+'Radius'].split(' ')[0];return Math.min(v.endsWith('%')?parseFloat(v)/100*Math.min(w,h):parseFloat(v)||0,w/2,h/2)});
   if(!['glass','clear','prominent','tint'].includes(O.style))throw err('BAD_STYLE','styleは glass / clear / prominent / tint のどれか: '+O.style);
   const k=JSON.stringify([w,h,R,O.style,O.lens,O.color,O.theme,O.blur,O.refraction,O.opacity]);if(!force&&k===key)return;key=k;
   const clear=O.style==='clear',dark=O.theme==='dark',T=tintOf(),str=cl(O.refraction??.5)*2,bl=O.lens?.01:O.blur!=null?cl(O.blur)*14:clear?.7:mx(1.5,4.6,ss(40,76,Math.min(w,h))),M=O.lens?[1,0,1]:clear?[1,dark?.06:.17,1]:dark?[1.45,.42,.10]:[2.25,.52,1];
@@ -591,6 +591,7 @@ function open(target,o={}){
  if(P){/* 閉じる途中でもう一度: 今の形から開き直す */P.reopen();return P.done}
  el.hidden=false;S.display=S.display==='none'?'':S.display;S.scale=S.translate='none';
  const own=!attached.has(el),G=own?attach(el,{press:false,...(o.glass||{})}):attached.get(el),R=el.getBoundingClientRect(),F=from?from.getBoundingClientRect():{left:R.left+R.width/2-22,top:R.top+R.height/2-22,width:44,height:44},tx=R.left+R.width/2,ty=R.top+R.height/2,fx=F.left+F.width/2,fy=F.top+F.height/2,w=R.width,h=R.height,r0=Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius)||0,w/2,h/2);
+ /* 開く途中の丸い形でレンズを作り直さないよう、角の丸みを開いた時の値に固定する */if(kind==='menu')G.update({radii:[r0,r0,r0,r0]});
  const kids=[...el.children],keep={r:S.borderRadius,o:S.opacity,pe:S.pointerEvents},fk=from&&{o:from.style.opacity,s:from.style.scale},dim=document.createElement('div'),dk_=o.dim??{alert:.27,sheet:.22}[kind]??0;
  dim.style.cssText='position:fixed;inset:0;touch-action:none;background:#000;opacity:0;z-index:'+(getComputedStyle(el).zIndex==='auto'?0:getComputedStyle(el).zIndex);el.before(dim);
  const s=mk(0),m=[mk(.3),mk(.3),mk(0),mk(1),mk(1)],ac=new AbortController();let back=0,clock=0,res,wait=[];P={out:false,kind};
@@ -605,7 +606,7 @@ function open(target,o={}){
   else S.translate=`0 ${((1-x)*(innerHeight-R.top+30)).toFixed(1)}px`;dim.style.opacity=dk_*cl(x)}
  const run=runner(d=>{clock+=d;let a=adv(s,d);if(kind==='menu')for(const q of m)a=adv(q,d)||a;if(back){a=true;if(clock>back){back=0;aim(m[3],676,1,1)}}
   if(P.out&&(kind==='menu'?m[0].x<.02&&m[3].x>.992:s.x<.012)){end();return false}draw();if(!a&&!P.out&&res){res();res=null}return a});
- function end(){run.stop();ac.abort();dim.remove();S.scale=S.translate=S.transformOrigin='';S.borderRadius=keep.r;S.opacity=keep.o;S.pointerEvents=keep.pe;S.display='none';el.hidden=true;inner(1,0);if(from){from.style.opacity=fk.o;from.style.scale=fk.s}if(own)G.detach();pops.delete(el);stack=stack.filter(q=>q!==el);if(res){res();res=null}for(const q of wait)q()}
+ function end(){run.stop();ac.abort();dim.remove();S.scale=S.translate=S.transformOrigin='';S.borderRadius=keep.r;S.opacity=keep.o;S.pointerEvents=keep.pe;S.display='none';el.hidden=true;inner(1,0);if(from){from.style.opacity=fk.o;from.style.scale=fk.s}if(own)G.detach();else if(kind==='menu')G.update({radii:null});pops.delete(el);stack=stack.filter(q=>q!==el);if(res){res();res=null}for(const q of wait)q()}
  P.reopen=()=>{go();run.kick()};P.close=()=>new Promise(q=>{wait.push(q);if(P.out)return;P.out=true;S.pointerEvents='none';dim.style.pointerEvents='none';aim(s,{sheet:306,menu:272,pop:1600,alert:700}[kind],1,0);if(kind==='menu'){aim(m[0],272,1,0);aim(m[1],272,1,0);aim(m[2],484,1,0);aim(m[4],2500,1,1);m[0].v=Math.min(m[0].v,0)-5*m[0].x;m[1].v=Math.min(m[1].v,0)-5*m[1].x;m[2].v+=still()?0:36*cl(m[0].x);back=clock+.075}call(o.onClose);run.kick()});
  const dis=o.dismiss??kind!=='alert';dim.addEventListener('click',()=>{if(dis&&!P.out)P.close()});addEventListener('keydown',e=>{if(e.key==='Escape'&&dis&&!P.out&&stack[stack.length-1]===el){e.stopPropagation();P.close()}},{signal:ac.signal});
  pops.set(el,P);stack.push(el);draw();run.kick();return P.done}
